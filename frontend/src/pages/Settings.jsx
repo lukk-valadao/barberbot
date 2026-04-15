@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor } from 'lucide-react';
+import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck } from 'lucide-react';
 import { API_URL, fetchWithAuth } from '../api';
 
 const AI_TEMPLATES = {
@@ -281,6 +281,76 @@ export default function Settings() {
     );
   };
 
+  // Componente para editar listas de palavras-chave (Tags)
+  const KeywordEditor = ({ value, onChange, label, placeholder, icon: Icon, color = "primary" }) => {
+    const [inputValue, setInputValue] = useState("");
+
+    const addTag = () => {
+      const tag = inputValue.trim().toLowerCase();
+      if (tag && !value.includes(tag)) {
+        onChange([...value, tag]);
+        setInputValue("");
+      }
+    };
+
+    const removeTag = (tagToRemove) => {
+      onChange(value.filter(t => t !== tagToRemove));
+    };
+
+    return (
+      <div className="space-y-4 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5 group hover:border-white/10 transition-all">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className={`p-2.5 rounded-2xl bg-${color}-500/10 text-${color}-400 border border-${color}-500/20`}>
+              {Icon && <Icon className="w-5 h-5" />}
+            </div>
+            <div>
+              <h4 className="text-sm font-black text-white uppercase tracking-widest">{label}</h4>
+              <p className="text-[10px] text-textMuted uppercase font-bold tracking-tight mt-0.5">{value.length} palavras mapeadas</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addTag())}
+            placeholder={placeholder || "Adicione uma palavra..."}
+            className="flex-1 bg-black/40 border border-white/5 rounded-2xl px-5 py-3 text-sm text-white focus:outline-none focus:border-primary/50"
+          />
+          <button
+            onClick={addTag}
+            className="p-3 bg-primary/10 hover:bg-primary/20 text-primary rounded-2xl border border-primary/20 transition-all"
+          >
+            <PlusCircle className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-2">
+          {value.map((tag) => (
+            <span
+              key={tag}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-white/5 border border-white/10 text-white/70 group-hover:border-${color}-500/20 transition-all`}
+            >
+              {tag}
+              <button 
+                onClick={() => removeTag(tag)}
+                className="hover:text-red-400 transition-colors"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {value.length === 0 && (
+            <span className="text-[10px] text-white/20 uppercase font-black italic">Nenhuma palavra adicionada</span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const SaveButton = ({ category }) => {
     const status = savingStatus[category];
     const isDirty = JSON.stringify(settings?.[category]) !== JSON.stringify(draftSettings?.[category]);
@@ -310,10 +380,11 @@ export default function Settings() {
     { id: 'perfil', label: 'Perfil Empresa', icon: Building2 },
     { id: 'localizacao', label: 'Localização', icon: MapPin },
     { id: 'menu', label: 'Menu Digital', icon: ListTree },
-    { id: 'fluxos', label: 'Fluxo Budget', icon: RefreshCw },
+    { id: 'personalidade', label: 'Personalidade', icon: Sparkles },
+    { id: 'fluxos', label: 'Captação de leads', icon: UserPlus },
     { id: 'inteligencia', label: 'Evolução IA', icon: Zap },
     { id: 'ia', label: 'Inteligência Artificial', icon: Brain },
-    { id: 'mensagens', label: 'Mensagens', icon: MessageSquare },
+    { id: 'mensagens', label: 'Respostas', icon: MessageSquare },
   ];
 
   return (
@@ -662,25 +733,30 @@ export default function Settings() {
           </div>
         )}
 
-        {/* ABA: FLUXO DE ORÇAMENTO (OPÇÃO 4) */}
+        {/* ABA: FLUXO DE CAPTAÇÃO DE LEADS (ANTERIOR: BUDGET) */}
         {activeTab === 'fluxos' && draftSettings?.flows?.budget && (
-          <div className="space-y-8 animate-in fade-in duration-500">
+          <div className="space-y-12 max-w-5xl mx-auto animate-in fade-in duration-700">
              
-             {/* Perguntas do Fluxo */}
-             <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6">
-                <div className="flex justify-between items-end border-b border-white/5 pb-6">
+             {/* 1. Etapas do Formulário */}
+             <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-10 bg-gradient-to-br from-white/[0.02] to-transparent">
+                <div className="flex justify-between items-center border-b border-white/5 pb-8">
                   <div>
-                    <h3 className="text-xl font-semibold text-white">Etapas da Coleta de Leads</h3>
-                    <p className="text-textMuted text-sm">Personalize as perguntas que o robô faz na Opção 4.</p>
+                    <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
+                      <ListTree className="w-7 h-7 text-primary" /> Funil de Captação
+                    </h3>
+                    <p className="text-textMuted text-sm mt-1">Configure as perguntas do formulário pré-atendimento (Opção 4 do menu).</p>
                   </div>
                   <SaveButton category="flows" />
                 </div>
 
-                <div className="space-y-6">
+                <div className="grid grid-cols-1 gap-6">
                   {draftSettings.flows.budget.passos.map((passo, idx) => (
-                    <div key={passo.key} className="p-6 bg-white/5 rounded-2xl border border-white/5 space-y-3">
-                       <div className="flex justify-between items-center">
-                          <span className="text-xs font-bold text-primary uppercase bg-primary/10 px-2 py-0.5 rounded border border-primary/20">Passo {idx + 1}: {passo.key}</span>
+                    <div key={passo.key} className="group relative bg-black/40 p-8 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all duration-500 shadow-inner">
+                       <div className="flex items-center gap-3 mb-6">
+                          <div className="w-8 h-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-[10px] font-black text-primary">
+                             0{idx + 1}
+                          </div>
+                          <span className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] italic">Campo: {passo.key.toUpperCase()}</span>
                        </div>
                        <textarea 
                           rows={3}
@@ -690,30 +766,42 @@ export default function Settings() {
                             newBudget.passos[idx].pergunta = e.target.value;
                             updateDraft('flows', 'budget', newBudget);
                           }}
-                          className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white text-sm"
+                          className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-6 py-5 focus:outline-none focus:border-primary/50 text-white text-sm leading-relaxed"
                           placeholder="Digite a pergunta que o bot fará ao cliente..."
                        />
+                       <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                       </div>
                     </div>
                   ))}
                 </div>
              </div>
 
-             {/* Validação de Contato */}
-             <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6">
-                <div className="border-b border-white/5 pb-4">
-                  <h3 className="text-xl font-semibold text-white">Mensagens de Contato</h3>
-                  <p className="text-textMuted text-sm">Como o robô pede e valida o WhatsApp e E-mail.</p>
+             {/* 2. Validação de Contatos */}
+             <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-10">
+                <div className="border-b border-white/5 pb-8">
+                  <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
+                    <Smartphone className="w-7 h-7 text-primary" /> Verificação de Identidade
+                  </h3>
+                  <p className="text-textMuted text-sm mt-1">Mensagens para validar o WhatsApp e E-mail do cliente.</p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                   <div className="space-y-4">
-                      <div className="flex items-center gap-2">
-                        <Smartphone className="w-4 h-4 text-emerald-400" />
-                        <h4 className="text-sm font-bold text-white">WhatsApp</h4>
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-12">
+                   {/* WhatsApp */}
+                   <div className="space-y-8 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5">
+                      <div className="flex items-center gap-4">
+                        <div className="p-3 bg-emerald-500/10 rounded-2xl text-emerald-400 border border-emerald-500/20">
+                           <Smartphone className="w-6 h-6" />
+                        </div>
+                        <div>
+                           <h4 className="text-lg font-bold text-white uppercase tracking-tight">WhatsApp / Celular</h4>
+                           <span className="text-[10px] font-black text-emerald-500/60 uppercase tracking-widest">Validação Obrigatória</span>
+                        </div>
                       </div>
-                      <div className="space-y-4">
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] uppercase font-bold text-textMuted px-1">Pergunta</label>
+                      
+                      <div className="space-y-6">
+                        <div className="space-y-3">
+                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1">Pergunta Inicial</label>
                           <textarea 
                             value={draftSettings.flows.budget.validacao_contato.telefone.pergunta}
                             onChange={(e) => {
@@ -721,12 +809,12 @@ export default function Settings() {
                               newBudget.validacao_contato.telefone.pergunta = e.target.value;
                               updateDraft('flows', 'budget', newBudget);
                             }}
-                            className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white text-sm"
-                            placeholder="Pergunta para solicitar o número..."
+                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
+                            rows={3}
                           />
                         </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] uppercase font-bold text-textMuted px-1">Mensagem de Erro</label>
+                        <div className="space-y-3">
+                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1 text-red-400/80">Mensagem de Erro (Formato Inválido)</label>
                           <input 
                             type="text"
                             value={draftSettings.flows.budget.validacao_contato.telefone.mensagem_erro}
@@ -735,21 +823,27 @@ export default function Settings() {
                               newBudget.validacao_contato.telefone.mensagem_erro = e.target.value;
                               updateDraft('flows', 'budget', newBudget);
                             }}
-                            className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-xl px-4 py-3 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
-                            placeholder="Mensagem de erro se o número for inválido..."
+                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
                           />
                         </div>
                       </div>
                    </div>
 
-                   <div className="space-y-4">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        <h4 className="text-sm font-bold text-white">E-mail</h4>
+                   {/* E-mail */}
+                   <div className="space-y-8 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5">
+                      <div className="flex items-center gap-4">
+                        <div className="p-3 bg-primary/10 rounded-2xl text-primary border border-primary/20">
+                           <MessageSquare className="w-6 h-6" />
+                        </div>
+                        <div>
+                           <h4 className="text-lg font-bold text-white uppercase tracking-tight">E-mail de Contato</h4>
+                           <span className="text-[10px] font-black text-primary/60 uppercase tracking-widest">Validação Sintática</span>
+                        </div>
                       </div>
-                      <div className="space-y-4">
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] uppercase font-bold text-textMuted px-1">Pergunta</label>
+                      
+                      <div className="space-y-6">
+                        <div className="space-y-3">
+                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1">Pergunta Inicial</label>
                           <textarea 
                             value={draftSettings.flows.budget.validacao_contato.email.pergunta}
                             onChange={(e) => {
@@ -757,12 +851,12 @@ export default function Settings() {
                               newBudget.validacao_contato.email.pergunta = e.target.value;
                               updateDraft('flows', 'budget', newBudget);
                             }}
-                            className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white text-sm"
-                            placeholder="Pergunta para solicitar o e-mail..."
+                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+                            rows={3}
                           />
                         </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] uppercase font-bold text-textMuted px-1">Mensagem de Erro</label>
+                        <div className="space-y-3">
+                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1 text-red-400/80">Mensagem de Erro (E-mail Inválido)</label>
                           <input 
                             type="text"
                             value={draftSettings.flows.budget.validacao_contato.email.mensagem_erro}
@@ -771,12 +865,15 @@ export default function Settings() {
                               newBudget.validacao_contato.email.mensagem_erro = e.target.value;
                               updateDraft('flows', 'budget', newBudget);
                             }}
-                            className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-xl px-4 py-3 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
-                            placeholder="Mensagem de erro se o e-mail for inválido..."
+                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
                           />
                         </div>
                       </div>
                    </div>
+                </div>
+                
+                <div className="flex justify-end pt-4">
+                  <SaveButton category="flows" />
                 </div>
              </div>
           </div>
@@ -1051,6 +1148,104 @@ export default function Settings() {
       )}
 
         {/* ABA: MENSAGENS E PERSONALIDADE */}
+        {/* ABA: PERSONALIDADE & DICIONÁRIO */}
+        {activeTab === 'personalidade' && draftSettings?.messages?.conversational && (
+          <div className="space-y-12 max-w-5xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-700">
+            
+            <header className="flex justify-between items-center border-b border-white/5 pb-8">
+              <div>
+                <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
+                  <Sparkles className="w-7 h-7 text-primary" /> Personalidade do Bot
+                </h3>
+                <p className="text-textMuted text-sm mt-1">Configure o dicionário de palavras que o robô reconhece e como ele se comporta.</p>
+              </div>
+              <SaveButton category="messages" />
+            </header>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              {/* Saudações */}
+              <KeywordEditor 
+                label="Saudações (Triggers)"
+                value={draftSettings.messages.conversational.saudacoes_triggers || []}
+                onChange={(tags) => updateDraft('messages', 'conversational.saudacoes_triggers', tags)}
+                icon={Smartphone}
+                color="primary"
+                placeholder="Ex: oi, olá, salve..."
+              />
+
+              {/* Despedidas */}
+              <KeywordEditor 
+                label="Despedidas (Triggers)"
+                value={draftSettings.messages.conversational.despedidas_triggers || []}
+                onChange={(tags) => updateDraft('messages', 'conversational.despedidas_triggers', tags)}
+                icon={MessageSquare}
+                color="red"
+                placeholder="Ex: tchau, adeus, sair..."
+              />
+
+              {/* Agradecimentos */}
+              <KeywordEditor 
+                label="Agradecimentos (Triggers)"
+                value={draftSettings.messages.conversational.agradecimentos_triggers || []}
+                onChange={(tags) => updateDraft('messages', 'conversational.agradecimentos_triggers', tags)}
+                icon={Sparkles}
+                color="emerald"
+                placeholder="Ex: vlw, obg, valeu..."
+              />
+
+              {/* Confirmações */}
+              <KeywordEditor 
+                label="Confirmações (Triggers)"
+                value={draftSettings.messages.conversational.confirmacoes_triggers || []}
+                onChange={(tags) => updateDraft('messages', 'conversational.confirmacoes_triggers', tags)}
+                icon={CheckCircle2}
+                color="blue"
+                placeholder="Ex: ok, blz, entendi..."
+              />
+
+              {/* Identidade Meta */}
+              <div className="md:col-span-2">
+                <KeywordEditor 
+                  label="Gatilhos de Identidade (Quem é você?)"
+                  value={draftSettings.messages.conversational.meta_triggers || []}
+                  onChange={(tags) => updateDraft('messages', 'conversational.meta_triggers', tags)}
+                  icon={Shield}
+                  color="violet"
+                  placeholder="Ex: quem é você, é robô, identidade..."
+                />
+              </div>
+            </div>
+
+            <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-6">
+              <h4 className="text-lg font-bold text-white uppercase tracking-tight flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-primary" /> Identidade do Robô
+              </h4>
+              <p className="text-textMuted text-sm italic border-l-2 border-primary/20 pl-4 py-2 bg-primary/5 rounded-r-xl">
+                Dica: O robô usa esses gatilhos para se apresentar e defender sua identidade de IA quando questionado.
+              </p>
+              
+              <div className="space-y-4">
+                 <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Resposta de Identidade</label>
+                 <textarea 
+                    rows={3}
+                    value={draftSettings.messages.conversational.quem_sou_eu?.[0] || ""}
+                    onChange={(e) => {
+                      const newList = [...(draftSettings.messages.conversational.quem_sou_eu || [])];
+                      newList[0] = e.target.value;
+                      updateDraft('messages', 'conversational.quem_sou_eu', newList);
+                    }}
+                    className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-5 focus:outline-none focus:border-primary/50 text-white text-sm"
+                    placeholder="Sou o BarbaBot, a IA da sua barbearia favorita! 🤖"
+                 />
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-8">
+              <SaveButton category="messages" />
+            </div>
+          </div>
+        )}
+
         {activeTab === 'mensagens' && (
           <div className="space-y-8 max-w-5xl mx-auto">
             

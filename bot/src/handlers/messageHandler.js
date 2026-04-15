@@ -28,10 +28,12 @@ class MessageHandler {
     this.contadorMetricas = 0;
     this._ensureReportsDir();
 
-    this.conversacional = {
-      saudacoes: ['oi', 'ola', 'olá', 'eae', 'eai', 'oie', 'salve', 'bom dia', 'boa tarde', 'boa noite', 'hey', 'hello', 'opa', 'buenas', 'alô', 'alo', 'ol', 'oii', 'oiii', 'oiiii', 'oieee', 'fala', 'opa mestre', 'boa', 'bom', 'opa parceiro'],
-      despedidas: ['tchau', 'adeus', 'até logo', 'ate logo', 'flw', 'falou', 'bye', 'goodbye', 'até mais', 'ate mais', 'encerrar', 'fim', 'finalizar', 'fui', 'vou indo', 'tamo junto', 'abraço', 'abracos', 'vlw flw', 'ate a proxima', 'fui mestre'],
-      agradecimentos: ['obrigado', 'obrigada', 'valeu', 'vlw', 'thanks', 'thank you', 'grato', 'grata', 'agradeço', 'agradece', 'brigado', 'brigada', 'obrig', 'vlwzao'],
+    // O dicionário conversacional agora é carregado dinamicamente do Banco de Dados.
+    // O MessageHandler usa este getter para acessar as listas atualizadas.
+    this._defaultConversacional = {
+      saudacoes: ['oi', 'ola', 'olá', 'eae', 'eai', 'oie', 'salve', 'bom dia', 'boa tarde', 'boa noite', 'hey', 'hello', 'hi', 'hola', 'buenas', 'que tal', 'opa', 'alô', 'alo', 'ol', 'oii', 'oiii', 'oiiii', 'oieee', 'fala', 'opa mestre', 'boa', 'bom', 'opa parceiro', 'turu bom', 'tudo joia', 'tudo firme', 'suave'],
+      despedidas: ['tchau', 'adeus', 'até logo', 'ate logo', 'flw', 'falou', 'bye', 'goodbye', 'see ya', 'até mais', 'ate mais', 'encerrar', 'fim', 'finalizar', 'fui', 'vou indo', 'tamo junto', 'abraço', 'abracos', 'vlw flw', 'ate a proxima', 'fui mestre', 'hasta luego', 'chau'],
+      agradecimentos: ['obrigado', 'obrigada', 'valeu', 'vlw', 'thanks', 'thank you', 'gracias', 'merci', 'grato', 'grata', 'agradeço', 'agradece', 'brigado', 'brigada', 'obrig', 'vlwzao', 'tamo junto', 'obg'],
       confirmacoes: ['ok', 'beleza', 'entendi', 'certo', 'correto', 'show', 'joia', 'blz', 'tá bom', 'ta bom', 'combinado', 'pode', 'ss', 'sim', 'bora', 'fechado', 'fechou', 'dale', 'top'],
       atencao: ['tem alguém', 'tem alguem', 'ei', 'opa', 'alô', 'alo', 'tá aí', 'ta ai', 'me ouviu', 'me escuta', 'cade', 'sumiu'],
       meta: ['voce e um robo', 'voce e robo', 'e um robo', 'e robo', 'voce e bot', 'voce e ia', 'voce e humana', 'voce e humano', 'falo com quem', 'quem fala', 'quem esta falando', 'quem e voce', 'quem e vc', 'identidade', 'voce e real', 'humano ou robo']
@@ -190,11 +192,24 @@ class MessageHandler {
   }
   _gerarProtocolo() { return '#' + Math.random().toString(36).substr(2, 6).toUpperCase(); }
 
+  _getConversationalDict() {
+    const config = this.configs.messages?.conversational || {};
+    return {
+      saudacoes: Array.isArray(config.saudacoes_triggers) ? config.saudacoes_triggers : this._defaultConversacional.saudacoes,
+      despedidas: Array.isArray(config.despedidas_triggers) ? config.despedidas_triggers : this._defaultConversacional.despedidas,
+      agradecimentos: Array.isArray(config.agradecimentos_triggers) ? config.agradecimentos_triggers : this._defaultConversacional.agradecimentos,
+      confirmacoes: Array.isArray(config.confirmacoes_triggers) ? config.confirmacoes_triggers : this._defaultConversacional.confirmacoes,
+      atencao: Array.isArray(config.atencao_triggers) ? config.atencao_triggers : this._defaultConversacional.atencao,
+      meta: Array.isArray(config.meta_triggers) ? config.meta_triggers : this._defaultConversacional.meta
+    };
+  }
+
   _matchDespedida(texto) {
+    const dict = this._getConversationalDict();
     const norm = this._normalizar(texto);
     const words = norm.split(/\s+/);
-    if (words.length <= 3) return this.conversacional.despedidas.some(d => norm.includes(this._normalizar(d)));
-    return this.conversacional.despedidas.some(d => {
+    if (words.length <= 3) return dict.despedidas.some(d => norm.includes(this._normalizar(d)));
+    return dict.despedidas.some(d => {
       const dNorm = this._normalizar(d);
       return norm === dNorm || norm.startsWith(dNorm + ' ') || norm.endsWith(' ' + dNorm) || norm.includes(' ' + dNorm + ' ');
     });
@@ -602,9 +617,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     
     const t = this._normalizar(texto);
     const vars = this._getBaseVars(estado);
+    const dict = this._getConversationalDict();
     
     // Regex rigorosa: só dispara se encontrar a palavra inteira (\b)
-    const intentMeta = this.conversacional.meta.some(p => {
+    const intentMeta = dict.meta.some(p => {
       const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
       return regex.test(t);
     });
@@ -619,7 +635,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const numPalavras = t.split(/\s+/).length;
     const isCurta = numPalavras <= 4;
 
-    if (isCurta && this.conversacional.saudacoes.some(p => {
+    if (isCurta && dict.saudacoes.some(p => {
       const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
       return regex.test(t);
     })) {
@@ -637,44 +653,35 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
     }
 
-    if (isCurta && this.conversacional.agradecimentos.some(p => {
+    if (isCurta && dict.agradecimentos.some(p => {
       const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
       return regex.test(t);
     })) {
-      const resps = this._getMsg('conversational.agradecimento_respostas', [`Imagina, *${nome}*! 😊 Estou aqui pra isso! Precisa de mais alguma coisa?`, `Por nada! 🤗 Foi um prazer ajudar. Em que mais posso ser útil?`, `Que bom que pude ajudar, *${nome}*! 💙 Qualquer dúvida, é só chamar!`]);
+      const resps = this._getMsg('conversational.agradecimento_respostas', [`Imagina, *${nome}*! 😊 Estou aqui pra isso!`, `Por nada, *${nome}*! 🤗 Foi um prazer ajudar.`, `Que bom que pude ajudar, *${nome}*! 💙 Precisando é só chamar!`]);
       const respsArr = Array.isArray(resps) ? resps : [resps];
       return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
     }
 
-    if (isCurta && this.conversacional.confirmacoes.some(p => {
+    if (isCurta && dict.confirmacoes.some(p => {
       const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
       return regex.test(t);
     })) {
-      const resp = this._getMsg('conversational.confirmacao_respostas', `Beleza, *${nome}*! ✅ Seguimos em frente. Em que posso ajudar agora?`);
+      const resp = this._getMsg('conversational.confirmacao_respostas', `Beleza! ✅ Seguimos em frente.`);
       return this._render(Array.isArray(resp) ? resp[0] : resp, vars);
     }
 
-    if (isCurta && this.conversacional.atencao.some(p => t.includes(p))) {
-      const resp = this._getMsg('conversational.atencao_respostas', `Oie, *${nome}*! 👋 Estou aqui sim! Em que posso te ajudar? 😊`);
+    if (isCurta && dict.atencao.some(p => {
+      const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
+      return regex.test(t);
+    })) {
+      const resp = this._getMsg('conversational.atencao_respostas', `Oie, *${nome}*! 👋 Estou aqui sim! Como posso te ajudar?`);
       return this._render(Array.isArray(resp) ? resp[0] : resp, vars);
     }
 
     if (intentMeta) {
-      const resps = this._getMsg('conversational.quem_sou_eu', [
-        `Isso mesmo, *${vars.nome}*! 🤖 Sou o *${vars.bot_nome}*, o assistente virtual inteligente da *${vars.empresa}*.`,
-        `Eu sou um robô! 🤖 Ou melhor, o *${vars.bot_nome}*, a IA da *${vars.empresa}* treinada para te ajudar da forma mais rápida possível.`,
-        `Sou o *${vars.bot_nome}*, a inteligência artificial da *${vars.empresa}*! 🤖 Estou aqui para tornar seu atendimento 24h por dia.`
-      ]);
+      const resps = this._getMsg('conversational.quem_sou_eu', [`Sou o *BarbaBot*, o assistente virtual da ${vars.empresa}! 🤖`]);
       const respsArr = Array.isArray(resps) ? resps : [resps];
-      let msg = this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
-      
-      // Se estiver em um fluxo, lembramos o usuário do que estávamos fazendo
-      if (estado.fluxo_atual || estado.aguardando_validacao) {
-        msg += `\n\nMas vamos focar no seu atendimento? 😉`;
-      } else {
-        msg += `\n\nPosso te ajudar com serviços, orçamentos, dúvidas ou contratações. O que prefere?`;
-      }
-      return msg;
+      return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
     }
 
     return null;
