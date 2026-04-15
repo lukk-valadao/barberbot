@@ -1,0 +1,283 @@
+#!/bin/bash
+# ==========================================================
+#    🛠️  WhataBotz - Utilitário Master do Desenvolvedor
+#    Versão 3.0 - Commercial & Distribution Ready
+# ==========================================================
+
+# Caminhos base
+BASE_DIR=$(cd "$(dirname "$0")" && pwd)
+CORE_DIR="$BASE_DIR"
+DEV_DIR="$BASE_DIR/.super"
+
+# Carregar variáveis do .env
+if [ -f "$BASE_DIR/.env" ]; then
+    DB_USER=$(grep "^DB_USER=" "$BASE_DIR/.env" | cut -d '=' -f2)
+    DB_NAME=$(grep "^DB_NAME=" "$BASE_DIR/.env" | cut -d '=' -f2)
+    PROJECT_NAME=$(grep "^PROJECT_NAME=" "$BASE_DIR/.env" | cut -d '=' -f2)
+fi
+DB_USER=${DB_USER:-whatabotz}
+DB_NAME=${DB_NAME:-whatabotz_data}
+PROJECT_NAME=${PROJECT_NAME:-whatabotz_project}
+
+SCRIPT_ARG=$1
+
+# --- CORES ---
+RED='\033[38;5;196m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+YELLOW='\033[1;33m'
+RESET='\033[0m'
+
+show_menu() {
+    clear
+    echo -e "${RED}"
+    cat << "EOF"
+    ╔══════════════════════════════════════════════════════════════╗
+    ║ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ ║
+    ║ ▓▓     █ █ █   NOIR CODE TECH - MASTER CORE    █ █ █      ▓▓ ║
+    ║ ▓▓                                                        ▓▓ ║
+    ║ ▓▓      ██╗    ██╗██████╗  ██████╗ ████████╗███████╗      ▓▓ ║
+    ║ ▓▓      ██║    ██║██╔══██╗██╔═══██╗╚══██╔══╝╚══███╔╝      ▓▓ ║
+    ║ ▓▓      ██║ █╗ ██║██████╔╝██║   ██║   ██║     ███╔╝       ▓▓ ║
+    ║ ▓▓      ██║███╗██║██╔══██╗██║   ██║   ██║    ███╔╝        ▓▓ ║
+    ║ ▓▓      ╚███╔███╔╝██████╔╝╚██████╔╝   ██║   ███████╗      ▓▓ ║
+    ║ ▓▓       ╚══╝╚══╝ ╚═════╝  ╚═════╝    ╚═╝   ╚══════╝      ▓▓ ║
+    ║ ▓▓                                                        ▓▓ ║
+    ║ ▓▓            WhataBotz TollKit Master v3.0               ▓▓ ║
+    ║ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ ║
+    ╚══════════════════════════════════════════════════════════════╝
+EOF
+    echo -e "${RESET}"
+    echo "1. 🚀 Iniciar Sistema (Docker Build)"
+    echo "2. 🛑 Desligar Sistema (Safe Down)"
+    echo "3. 🔄 Reiniciar containers"
+    echo "4. 📊 Ver Estado dos Containers"
+    echo "----------------------------------------------------------"
+    echo "5. 📦 Backup PARCIAL (Apenas Banco de Dados)"
+    echo "6. 🗄️  Backup COMPLETO (Banco + Arquivos + Assets)"
+    echo "7. 🛡️  Checkpoint (Git Commit Local)"
+    echo "8. 🚚 Gerar Arquivo de Instalação (Clean Build)"
+    echo "----------------------------------------------------------"
+    echo "9. 🤖 Executar Agente (Auditoria de Segurança)"
+    echo "10. 🧹 Limpar Dados (Wipe Leads/Sessions)"
+    echo "----------------------------------------------------------"
+    echo "11. 🔍 Git Status (Estado dos Arquivos)"
+    echo "12. 📜 Git History (Log de Commits)"
+    echo "13. 📝 Git Commit (Mensagem Personalizada)"
+    echo "0. ❌ Sair"
+    echo "=========================================================="
+}
+
+handle_choice() {
+    case $1 in
+        1) start_system ;;
+        2) stop_system ;;
+        3) restart_system ;;
+        4) check_status ;;
+        5) backup_parcial ;;
+        6) backup_completo ;;
+        7) git_checkpoint ;;
+        8) gerar_instalador ;;
+        9) executar_agente ;;
+        10) wipe_data ;;
+        11) git_status ;;
+        12) git_log ;;
+        13) git_commit_custom ;;
+        0) echo -e "${BLUE}👋 Saindo... Até logo!${RESET}"; exit 0 ;;
+        *) echo -e "${RED}Opção inválida!${RESET}"; sleep 1 ;;
+    esac
+}
+
+# --- FUNÇÕES DE STATUS ---
+start_system() {
+    echo -e "${GREEN}🚀 Iniciando core...${RESET}"
+    docker compose up -d --build
+    echo "✅ Online."
+    pause
+}
+
+stop_system() {
+    echo -e "${YELLOW}🛑 Parando core...${RESET}"
+    docker compose down
+    echo "✅ Recursos liberados."
+    pause
+}
+
+restart_system() {
+    echo -e "${BLUE}🔄 Reiniciando containers...${RESET}"
+    docker compose restart
+    pause
+}
+
+check_status() {
+    echo -e "${BLUE}📊 Verificando estado dos containers...${RESET}"
+    docker compose ps
+    pause
+}
+
+# --- FUNÇÕES DE BACKUP ---
+backup_parcial() {
+    echo -e "${BLUE}📦 Iniciando Backup Parcial (Banco de Dados)...${RESET}"
+    mkdir -p "$BASE_DIR/backups"
+    TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+    DUMP_FILE="$BASE_DIR/backups/db_backup_${PROJECT_NAME}_${TIMESTAMP}.sql"
+    
+    docker exec db pg_dump -U "$DB_USER" "$DB_NAME" > "$DUMP_FILE" 2>/dev/null
+    
+    if [ $? -eq 0 ]; then
+        echo -e "${GREEN}✅ Dump do banco concluído em: $DUMP_FILE${RESET}"
+    else
+        echo -e "${RED}❌ Erro ao realizar dump. Verifique se o container 'db' está rodando.${RESET}"
+    fi
+    pause
+}
+
+backup_completo() {
+    echo -e "${BLUE}🗄️  Iniciando Backup Completo...${RESET}"
+    mkdir -p "$BASE_DIR/backups"
+    TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+    TEMP_DIR="$BASE_DIR/backups/temp_$TIMESTAMP"
+    mkdir -p "$TEMP_DIR"
+    
+    # 1. Dump DB
+    docker exec db pg_dump -U "$DB_USER" "$DB_NAME" > "$TEMP_DIR/db.sql" 2>/dev/null
+    
+    # 2. Copiar arquivos vitais
+    cp "$BASE_DIR/.env" "$TEMP_DIR/" 2>/dev/null
+    cp -r "$BASE_DIR/bot/.wwebjs_auth" "$TEMP_DIR/" 2>/dev/null
+    cp -r "$BASE_DIR/bot/assets" "$TEMP_DIR/" 2>/dev/null
+    
+    # 3. Compactar
+    ZIP_FILE="$BASE_DIR/backups/FULL_BACKUP_${PROJECT_NAME}_${TIMESTAMP}.zip"
+    cd "$TEMP_DIR" && zip -r -q "$ZIP_FILE" .
+    
+    rm -rf "$TEMP_DIR"
+    echo -e "${GREEN}✅ Backup completo finalizado: $ZIP_FILE${RESET}"
+    pause
+}
+
+# --- FUNÇÃO DE CHECKPOINT (GIT) ---
+git_checkpoint() {
+    echo -e "${YELLOW}🛡️  Iniciando Checkpoint (Git)...${RESET}"
+    if [ ! -d "$BASE_DIR/.git" ]; then
+        echo "❌ Repositório Git não encontrado."
+        read -p "Deseja inicializar um novo repositório? (s/n): " init_git
+        if [ "$init_git" == "s" ]; then
+            git init
+            echo "✅ Git inicializado."
+        else
+            echo "Operação cancelada."
+            pause
+            return
+        fi
+    fi
+    
+    # Verifica se há algo para commitar
+    if [ -z "$(git status --porcelain)" ]; then
+        echo -e "${BLUE}ℹ️  Nada para commitar. A árvore de trabalho está limpa.${RESET}"
+    else
+        TIMESTAMP=$(date +"%m-%d %H:%M:%S")
+        git add .
+        if git commit -m "Checkpoint: $TIMESTAMP"; then
+            echo -e "${GREEN}✅ Checkpoint registrado: $TIMESTAMP${RESET}"
+        else
+            echo -e "${RED}❌ Erro ao realizar commit.${RESET}"
+        fi
+    fi
+    pause
+}
+
+git_status() {
+    echo -e "${BLUE}🔍 Verificando estado do Git...${RESET}"
+    git status
+    pause
+}
+
+git_log() {
+    echo -e "${BLUE}📜 Histórico de Commits...${RESET}"
+    git log --oneline --graph --decorate -n 15
+    pause
+}
+
+git_commit_custom() {
+    echo -e "${YELLOW}📝 Realizando Commit Personalizado...${RESET}"
+    if [ -z "$(git status --porcelain)" ]; then
+        echo -e "${BLUE}ℹ️  Nada para commitar. A árvore de trabalho está limpa.${RESET}"
+    else
+        read -p "Digite a mensagem do commit: " msg
+        if [ -z "$msg" ]; then
+            echo "❌ Mensagem não pode ser vazia."
+        else
+            git add .
+            if git commit -m "$msg"; then
+                echo -e "${GREEN}✅ Commit realizado: $msg${RESET}"
+            else
+                echo -e "${RED}❌ Erro ao realizar commit.${RESET}"
+            fi
+        fi
+    fi
+    pause
+}
+
+# --- FUNÇÃO DE INSTALADOR ---
+gerar_instalador() {
+    echo -e "${BLUE}🚚 Gerando arquivo de exportação para cliente...${RESET}"
+    mkdir -p "$BASE_DIR/exports"
+    TIMESTAMP=$(date +%Y%m%d)
+    ZIP_FILE="$BASE_DIR/exports/INSTALL_WHATA_${PROJECT_NAME}_${TIMESTAMP}.zip"
+    
+    cd "$BASE_DIR"
+    zip -r -q "$ZIP_FILE" . \
+        -x "*/node_modules/*" \
+        -x "*.zip" \
+        -x "*.sql" \
+        -x ".git/*" \
+        -x "backups/*" \
+        -x "exports/*" \
+        -x ".super/checkpoints/*" \
+        -x "bot/.wwebjs_auth/*" \
+        -x ".env" \
+        -x ".agent/*"
+    
+    echo -e "${GREEN}✅ Instalador limpo gerado em: $ZIP_FILE${RESET}"
+    echo -e "${YELLOW}⚠️  Lembre-se de fornecer um arquivo .env.example para o cliente.${RESET}"
+    pause
+}
+
+# --- AGENTE E JS ---
+executar_agente() {
+    echo -e "${YELLOW}🤖 Iniciando Agente de Auditoria...${RESET}"
+    cd "$BASE_DIR/.agent"
+    if [ ! -d "node_modules" ]; then
+        echo "📦 Instalando dependências do agente..."
+        npm install --quiet
+    fi
+    echo "🔍 Rodando auditoria de segurança..."
+    npm run security:audit:report
+    echo -e "${GREEN}✅ Relatório gerado em: .agent/SECURITY_AUDIT_REPORT.md${RESET}"
+    pause
+}
+
+wipe_data() {
+    echo -e "${RED}🧹 Limpando dados de teste...${RESET}"
+    docker exec db psql -U "$DB_USER" -d "$DB_NAME" -c "TRUNCATE leads, sessions, appointments CASCADE;" 2>/dev/null
+    echo "✅ Dados removidos."
+    pause
+}
+
+pause() {
+    if [ -z "$SCRIPT_ARG" ]; then
+        read -p "Pressione Enter para continuar..."
+    fi
+}
+
+# Início
+if [ -n "$SCRIPT_ARG" ]; then
+    handle_choice "$SCRIPT_ARG"
+else
+    while true; do
+        show_menu
+        read -p "Escolha uma opção: " opt
+        handle_choice "$opt"
+    done
+fi
