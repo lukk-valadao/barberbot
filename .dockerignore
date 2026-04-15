@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+**/dist
+**/build
+.git
+.wwebjs_auth
+.wwebjs_cache
+bot/.wwebjs_auth
+bot/.wwebjs_cache
+*.log
+.env
+pgdata

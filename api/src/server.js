@@ -1,0 +1,1441 @@
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const { Pool } = require('pg');
+const PDFDocument = require('pdfkit');
+const nodemailer = require('nodemailer');
+const Docker = require('dockerode');
+const docker = new Docker({ socketPath: '/var/run/docker.sock' });
+const fs = require('fs-extra');
+const path = require('path');
+const { exec } = require('child_process');
+const crypto = require('crypto');
+
+const app = express();
+const port = process.env.PORT || 3001;
+const frontendPort = process.env.HOST_PORT_FRONTEND || '3000';
+
+// === SECURITY HEADERS (Helmet) ===
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", "data:", "blob:"],
+            connectSrc: ["'self'"],
+            fontSrc: ["'self'", "https://fonts.gstatic.com"],
+        }
+    },
+    crossOriginEmbedderPolicy: false,
+}));
+
+// === CORS RESTRITIVO ===
+const allowedOrigins = [
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    `http://localhost:${frontendPort}`,
+    `http://127.0.0.1:${frontendPort}`,
+    process.env.FRONTEND_URL,
+].filter(Boolean);
+
+app.use(cors({
+    origin: function (origin, callback) {
+        // Permite requests sem origin (curl, mobile apps, server-to-server)
+        if (!origin) return callback(null, true);
+        if (allowedOrigins.includes(origin)) {
+            return callback(null, true);
+        }
+        return callback(new Error('CORS: Origin não permitida'), false);
+    },
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
+    allowedHeaders: ['Content-Type', 'x-api-key'],
+    credentials: true,
+}));
+
+// === RATE LIMITING ===
+const generalLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutos
+    max: 2000,                 // Aumentado para suportar polling e atualizações do dashboard
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Try again in 15 minutes.' },
+});
+
+const exportLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000, // 1 hora
+    max: 5,                    // 5 exports por hora (resource-intensive)
+    message: { error: 'Export limit reached. Try again in 1 hour.' },
+});
+
+app.use(generalLimiter);
+
+app.use(express.json({ limit: '1mb' })); // Limita tamanho do body
+
+const pool = new Pool({
+    user: process.env.DB_USER || 'whatabotz',
+    host: process.env.DB_HOST || 'localhost',
+    database: process.env.DB_NAME || 'whatabotz_data',
+    password: process.env.DB_PASSWORD || 'WBotz#Secure!2026',
+    port: process.env.DB_PORT || 5433,
+});
+
+async function ensureLegacyTables() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS requests (
+            id SERIAL PRIMARY KEY,
+            lead_id VARCHAR(50) NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+            tipo_fluxo VARCHAR(50),
+            protocolo VARCHAR(20),
+            detalhes JSONB DEFAULT '{}'::jsonb,
+            historico_resumo JSONB DEFAULT '[]'::jsonb,
+            status VARCHAR(30) DEFAULT 'novo',
+            criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_requests_lead_id
+            ON requests(lead_id, criado_em DESC);
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS export_recipients (
+            id SERIAL PRIMARY KEY,
+            email VARCHAR(100) NOT NULL UNIQUE,
+            criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    // Feedback Loop (Fallbacks)
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS fallback_logs (
+            id SERIAL PRIMARY KEY,
+            phone_id VARCHAR(50) NOT NULL,
+            nome VARCHAR(100),
+            message TEXT NOT NULL,
+            intent_guess VARCHAR(50),
+            nivel INT DEFAULT 1,
+            context JSONB DEFAULT '{}'::jsonb,
+            resolved BOOLEAN DEFAULT false,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    // AI Suggestions
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS ai_suggestions (
+            id SERIAL PRIMARY KEY,
+            fallback_ids INT[] NOT NULL,
+            suggestion_type VARCHAR(20) DEFAULT 'keyword',
+            target_intent VARCHAR(50),
+            suggestion TEXT,
+            payload JSONB DEFAULT '{}'::jsonb,
+            confidence NUMERIC(4,3) DEFAULT 0.0,
+            approved BOOLEAN DEFAULT false,
+            applied BOOLEAN DEFAULT false,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+}
+
+async function getComposeContainer(serviceName) {
+    const projectName = process.env.PROJECT_NAME;
+    const containers = await docker.listContainers({ all: true });
+    const candidates = containers.filter(
+        (container) => container.Labels?.['com.docker.compose.service'] === serviceName
+    );
+
+    const selected =
+        candidates.find(
+            (container) => !projectName || container.Labels?.['com.docker.compose.project'] === projectName
+        ) || candidates[0];
+
+    if (!selected) {
+        const error = new Error(`Container for service "${serviceName}" not found`);
+        error.statusCode = 404;
+        throw error;
+    }
+
+    return docker.getContainer(selected.Id);
+}
+
+// === INPUT VALIDATION HELPERS ===
+const VALID_CATEGORIES = ['company', 'menu', 'services', 'intents', 'flows', 'triggers', 'messages', 'ai'];
+const VALID_KEY_PATTERN = /^[a-zA-Z0-9_\-\.]{1,100}$/;
+
+function validateCategory(category) {
+    return VALID_CATEGORIES.includes(category);
+}
+
+function validateKey(key) {
+    return VALID_KEY_PATTERN.test(key);
+}
+
+function validateId(id) {
+    return /^\d+$/.test(id);
+}
+
+function validateTableName(tableName) {
+    return /^[a-z0-9_]{1,64}$/.test(tableName);
+}
+
+// === MIDDLEWARE DE SEGURANÇA ===
+const authMiddleware = (req, res, next) => {
+    // EventSource (SSE) não suporta headers customizados, então aceitamos via query param
+    const apiKey = req.headers['x-api-key'] || req.query.api_key;
+    const validKey = process.env.ADMIN_API_KEY;
+    
+    // Fail-safe: Se a chave não estiver no .env, bloqueia tudo
+    if (!validKey) {
+        console.error('❌ [CRITICAL SECURITY] ADMIN_API_KEY não definida no ambiente (.env)!');
+        return res.status(500).json({ error: 'Security misconfiguration: Missing API Key' });
+    }
+
+    if (req.path === '/health') return next();
+
+    if (!apiKey || apiKey !== validKey) {
+        console.warn(`[SECURITY] Acesso negado de IP: ${req.ip} para ${req.path}`);
+        return res.status(401).json({ error: 'Unauthorized: Invalid or missing API Key' });
+    }
+    next();
+};
+
+const NotificationService = require('./services/NotificationService');
+
+app.use(authMiddleware);
+
+// === ROTAS DE EVENTOS EM TEMPO REAL (SSE) ===
+// Endpoint para o Frontend ouvir eventos
+app.get('/api/events/stream', (req, res) => {
+    NotificationService.addClient(req, res);
+});
+
+// Endpoint INTERNO para o Bot notificar o Dashboard
+app.post('/api/internal/notify', async (req, res) => {
+    const { type, data } = req.body;
+    if (!type) return res.status(400).json({ error: 'Type is required' });
+    
+    NotificationService.broadcast({ type, data, timestamp: new Date() });
+    res.json({ success: true });
+});
+
+// === ROUTES FOR LEADS (COM FILTROS E PAGINAÇÃO) ===
+app.get('/api/leads', async (req, res) => {
+    try {
+        const { name, startDate, endDate } = req.query;
+        const page = Math.max(1, parseInt(req.query.page) || 1);
+        let limit = req.query.limit === 'all' ? 1000 : Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
+        const offset = (page - 1) * limit;
+
+        let query = 'WHERE oculto = false';
+        const params = [];
+
+        if (name) {
+            params.push(`%${name}%`);
+            query += ` AND nome ILIKE $${params.length}`;
+        }
+
+        if (startDate && endDate) {
+            params.push(`${startDate} 00:00:00`);
+            query += ` AND salvo_em >= $${params.length}`;
+            params.push(`${endDate} 23:59:59`);
+            query += ` AND salvo_em <= $${params.length}`;
+        }
+
+        // Busca total para paginação com filtros aplicados
+        const countResult = await pool.query(`SELECT COUNT(*) FROM leads ${query}`, params);
+        const total = parseInt(countResult.rows[0].count);
+
+        // Busca paginada com JOIN para obter os pedidos (requests) de cada lead
+        const mainQuery = `
+            SELECT 
+                l.*, 
+                COALESCE(jsonb_agg(
+                    jsonb_build_object(
+                        'id', r.id, 
+                        'tipo_fluxo', r.tipo_fluxo, 
+                        'protocolo', r.protocolo, 
+                        'detalhes', r.detalhes, 
+                        'historico_resumo', r.historico_resumo,
+                        'criado_em', r.criado_em,
+                        'status', r.status
+                    ) ORDER BY r.criado_em DESC
+                ) FILTER (WHERE r.id IS NOT NULL), '[]') as requests
+            FROM leads l
+            LEFT JOIN requests r ON l.id = r.lead_id
+            ${query}
+            GROUP BY l.id
+            ORDER BY l.salvo_em DESC 
+            LIMIT $${params.length + 1} OFFSET $${params.length + 2}
+        `;
+
+        const result = await pool.query(mainQuery, [...params, limit, offset]);
+
+        res.json({
+            data: result.rows,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit),
+            }
+        });
+    } catch (err) {
+        console.error('[DATABASE ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch leads' });
+    }
+});
+
+app.patch('/api/leads/:id/hide', async (req, res) => {
+    try {
+        await pool.query('UPDATE leads SET oculto = true WHERE id = $1', [req.params.id]);
+        res.json({ success: true, message: 'Lead hidden' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to hide lead' });
+    }
+});
+
+// === ROUTES FOR APPOINTMENTS ===
+app.get('/api/appointments', async (req, res) => {
+    try {
+        const { status, professional_id, startDate, endDate } = req.query;
+        const page = Math.max(1, parseInt(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
+        const offset = (page - 1) * limit;
+
+        let query = 'WHERE 1=1';
+        const params = [];
+
+        if (status) {
+            params.push(status);
+            query += ` AND a.status = $${params.length}`;
+        }
+
+        if (professional_id) {
+            params.push(professional_id);
+            query += ` AND a.professional_id = $${params.length}`;
+        }
+
+        if (startDate && endDate) {
+            params.push(startDate);
+            query += ` AND a.appointment_date >= $${params.length}`;
+            params.push(endDate);
+            query += ` AND a.appointment_date <= $${params.length}`;
+        }
+
+        const countQuery = `SELECT COUNT(*) FROM appointments a ${query}`;
+        const countResult = await pool.query(countQuery, params);
+        const total = parseInt(countResult.rows[0].count);
+
+        const mainQuery = `
+            SELECT 
+                a.*,
+                p.name as professional_name
+            FROM appointments a
+            LEFT JOIN professionals p ON a.professional_id = p.id
+            ${query}
+            ORDER BY a.appointment_date DESC, a.appointment_time DESC
+            LIMIT $${params.length + 1} OFFSET $${params.length + 2}
+        `;
+
+        const result = await pool.query(mainQuery, [...params, limit, offset]);
+
+        res.json({
+            data: result.rows,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit),
+            }
+        });
+    } catch (err) {
+        console.error('[DATABASE ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch appointments' });
+    }
+});
+
+app.patch('/api/appointments/:id/status', async (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    const VALID_STATUSES = ['scheduled', 'confirmed', 'cancelled', 'completed', 'no_show'];
+    if (!VALID_STATUSES.includes(status)) {
+        return res.status(400).json({ error: 'Invalid status' });
+    }
+
+    try {
+        const result = await pool.query(
+            'UPDATE appointments SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
+            [status, id]
+        );
+
+        if (result.rowCount === 0) {
+            return res.status(404).json({ error: 'Appointment not found' });
+        }
+
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error('[DATABASE ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to update appointment status' });
+    }
+});
+
+app.post('/api/appointments/:id/items', async (req, res) => {
+    const { id } = req.params;
+    const { name, price } = req.body;
+
+    if (!name || price === undefined) {
+        return res.status(400).json({ error: 'Name and price are required' });
+    }
+
+    try {
+        // 1. Busca o agendamento atual
+        const appRes = await pool.query('SELECT items, price FROM appointments WHERE id = $1', [id]);
+        if (appRes.rowCount === 0) return res.status(404).json({ error: 'Appointment not found' });
+
+        const currentItems = Array.isArray(appRes.rows[0].items) ? appRes.rows[0].items : [];
+        const basePrice = parseFloat(appRes.rows[0].price || 0);
+
+        // 2. Adiciona o novo item
+        const newItem = { name, price: parseFloat(price), added_at: new Date().toISOString() };
+        const updatedItems = [...currentItems, newItem];
+
+        // 3. Calcula o novo total
+        const extrasTotal = updatedItems.reduce((acc, item) => acc + (parseFloat(item.price) || 0), 0);
+        const newTotalPrice = basePrice + extrasTotal;
+
+        // 4. Salva de volta
+        const updateRes = await pool.query(
+            'UPDATE appointments SET items = $1, total_price = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3 RETURNING *',
+            [JSON.stringify(updatedItems), newTotalPrice, id]
+        );
+
+        res.json(updateRes.rows[0]);
+    } catch (err) {
+        console.error('[DATABASE ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to add item to ticket' });
+    }
+});
+
+app.get('/api/finance/stats', async (req, res) => {
+    try {
+        const { startDate, endDate, professional_id } = req.query;
+        let query = "WHERE status IN ('confirmed', 'completed')";
+        const params = [];
+
+        if (startDate && endDate) {
+            params.push(startDate);
+            query += ` AND appointment_date >= $${params.length}`;
+            params.push(endDate);
+            query += ` AND appointment_date <= $${params.length}`;
+        }
+
+        if (professional_id) {
+            params.push(professional_id);
+            query += ` AND professional_id = $${params.length}`;
+        }
+
+        const statsQuery = `
+            SELECT 
+                COUNT(*) as total_atendimentos,
+                SUM(total_price) as faturamento_total,
+                AVG(total_price) as ticket_medio,
+                professional_id,
+                MAX(professional_name) as professional_name
+            FROM appointments
+            ${query}
+            GROUP BY professional_id
+        `;
+
+        const result = await pool.query(statsQuery, params);
+        
+        // Também pegamos o total geral para o período
+        const totalQuery = `
+            SELECT 
+                COUNT(*) as total_atendimentos,
+                SUM(total_price) as faturamento_total
+            FROM appointments
+            ${query}
+        `;
+        const totalResult = await pool.query(totalQuery, params);
+
+        res.json({
+            by_professional: result.rows,
+            summary: totalResult.rows[0]
+        });
+    } catch (err) {
+        console.error('[DATABASE ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch financial stats' });
+    }
+});
+
+
+
+// === ROUTES FOR METRICS (COM PAGINAÇÃO) ===
+app.get('/api/metrics', async (req, res) => {
+    try {
+        const days = Math.min(90, Math.max(1, parseInt(req.query.days) || 30));
+        const result = await pool.query(
+            'SELECT * FROM metrics ORDER BY date DESC LIMIT $1',
+            [days]
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch metrics' });
+    }
+});
+
+// === ROUTES FOR SETTINGS ===
+app.get('/api/settings', async (req, res) => {
+    try {
+        const result = await pool.query('SELECT category, key, value FROM settings');
+        const configs = {};
+        
+        result.rows.forEach(row => {
+            if (!configs[row.category]) {
+                configs[row.category] = {};
+            }
+            configs[row.category][row.key] = row.value;
+        });
+        
+        res.json(configs);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch settings' });
+    }
+});
+
+// Atualiza uma configuração específica (COM VALIDAÇÃO)
+app.put('/api/settings/:category/:key', async (req, res) => {
+    const { category, key } = req.params;
+    const value = req.body.value;
+
+    // Validação de input
+    if (!validateCategory(category)) {
+        return res.status(400).json({ error: `Invalid category: ${category}. Allowed: ${VALID_CATEGORIES.join(', ')}` });
+    }
+    if (!validateKey(key)) {
+        return res.status(400).json({ error: 'Invalid key format. Use alphanumeric and underscores only (max 50 chars).' });
+    }
+    if (value === undefined) {
+        return res.status(400).json({ error: 'Value is required' });
+    }
+
+    try {
+        const query = `
+            INSERT INTO settings (category, key, value)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (category, key) DO UPDATE SET
+                value = EXCLUDED.value,
+                updated_at = CURRENT_TIMESTAMP
+        `;
+        await pool.query(query, [category, key, JSON.stringify(value)]);
+        res.json({ success: true, message: 'Settings updated successfully' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to update settings' });
+    }
+});
+
+// === ROUTES FOR LICENSES (VOUCHERS) ===
+const VOUCHERS_PATH = '/app/keygen/vouchers.json';
+
+app.get('/api/vouchers', async (req, res) => {
+    try {
+        if (!await fs.pathExists(VOUCHERS_PATH)) {
+            return res.json({});
+        }
+        const vouchers = await fs.readJson(VOUCHERS_PATH);
+        res.json(vouchers);
+    } catch (err) {
+        console.error('[VOUCHER ERROR]', err);
+        res.status(500).json({ error: 'Failed to fetch vouchers' });
+    }
+});
+
+app.post('/api/vouchers/generate', async (req, res) => {
+    const { count, days } = req.body;
+    if (!count || !days) return res.status(400).json({ error: 'Count and Days are required' });
+
+    try {
+        let vouchers = {};
+        if (await fs.pathExists(VOUCHERS_PATH)) {
+            vouchers = await fs.readJson(VOUCHERS_PATH);
+        }
+
+        const prefix = days >= 365 ? 'WB365' : days >= 180 ? 'WB180' : 'WB30';
+        const newKeys = [];
+
+        for (let i = 0; i < count; i++) {
+            const randomPart = crypto.randomBytes(4).toString('hex').toUpperCase();
+            const key = `${prefix}-${randomPart}`;
+            vouchers[key] = {
+                dias: parseInt(days),
+                usada: false,
+                hwid: null,
+                criado_em: new Date().toISOString()
+            };
+            newKeys.push(key);
+        }
+
+        await fs.writeJson(VOUCHERS_PATH, vouchers, { spaces: 2 });
+        res.json({ success: true, count: newKeys.length, keys: newKeys });
+    } catch (err) {
+        console.error('[VOUCHER ERROR]', err);
+        res.status(500).json({ error: 'Failed to generate vouchers' });
+    }
+});
+
+app.delete('/api/vouchers/:key', async (req, res) => {
+    const { key } = req.params;
+    try {
+        if (!await fs.pathExists(VOUCHERS_PATH)) return res.status(404).json({ error: 'No vouchers found' });
+        const vouchers = await fs.readJson(VOUCHERS_PATH);
+        if (!vouchers[key]) return res.status(404).json({ error: 'Voucher not found' });
+        
+        delete vouchers[key];
+        await fs.writeJson(VOUCHERS_PATH, vouchers, { spaces: 2 });
+        res.json({ success: true });
+    } catch (err) {
+        console.error('[VOUCHER ERROR]', err);
+        res.status(500).json({ error: 'Failed to delete voucher' });
+    }
+});
+
+// === ROUTES FOR BOT STATUS ===
+app.get('/api/bot/status', async (req, res) => {
+    try {
+        const result = await pool.query('SELECT * FROM bot_status WHERE id = 1');
+        if (result.rows.length > 0) {
+            res.json(result.rows[0]);
+        } else {
+            res.status(404).json({ error: 'Bot status not found' });
+        }
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch bot status' });
+    }
+});
+
+// === ROUTES FOR BOT CONTAINER CONTROL ===
+app.get('/api/bot/container-status', async (req, res) => {
+    try {
+        const container = await getComposeContainer('bot');
+        const data = await container.inspect();
+        res.json({
+            id: data.Id,
+            name: data.Name,
+            status: data.State.Status, // running, exited, paused, etc
+            running: data.State.Running,
+            startedAt: data.State.StartedAt,
+            exitCode: data.State.ExitCode
+        });
+    } catch (err) {
+        if (err.statusCode === 404) {
+            return res.json({ status: 'not_found', running: false });
+        }
+        console.error('[DOCKER ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch container status' });
+    }
+});
+
+app.post('/api/bot/control', async (req, res) => {
+    const { action } = req.body; // start, stop, restart
+    
+    if (!['start', 'stop', 'restart'].includes(action)) {
+        return res.status(400).json({ error: 'Invalid action' });
+    }
+
+    try {
+        const container = await getComposeContainer('bot');
+        
+        if (action === 'start') {
+            await container.start();
+        } else if (action === 'stop') {
+            await container.stop();
+        } else if (action === 'restart') {
+            await container.restart();
+        }
+
+        console.log(`[DOCKER AUDIT] Action ${action} performed on bot service by IP: ${req.ip}`);
+        res.json({ success: true, message: `Container ${action}ed successfully` });
+    } catch (err) {
+        console.error(`[DOCKER ERROR] Action ${action} failed:`, err.message);
+        res.status(500).json({ error: `Failed to ${action} container: ${err.reason || err.message}` });
+    }
+});
+
+// === ROUTES FOR SYSTEM CONTROL (MASTER CORE) ===
+app.post('/api/system/control', async (req, res) => {
+    const { action } = req.body; // wipe, export, restart_all
+    
+    if (!['wipe', 'wipe_users', 'export', 'restart_all'].includes(action)) {
+        return res.status(400).json({ error: 'Invalid system action' });
+    }
+
+    try {
+        const scriptPath = path.join(__dirname, '../host_project/util.sh');
+        
+        if (action === 'restart_all') {
+            exec(`bash ${scriptPath} restart`, (error, stdout, stderr) => {
+                if (error) return res.status(500).json({ error: stderr });
+                res.json({ success: true, output: stdout });
+            });
+        } else if (action === 'wipe') {
+             // Wipe utiliza psql no container db
+             const dbContainer = await getComposeContainer('db');
+             const exec = await dbContainer.exec({
+                 Cmd: ['psql', '-U', process.env.DB_USER || 'whatabotz', '-d', process.env.DB_NAME || 'whatabotz_data', '-c', 'TRUNCATE TABLE leads, sessions, metrics, requests, fallback_logs, ai_suggestions RESTART IDENTITY CASCADE;'],
+                 AttachStdout: true,
+                 AttachStderr: true
+             });
+             const stream = await exec.start();
+             await new Promise((resolve, reject) => {
+                 stream.on('end', resolve);
+                 stream.on('error', reject);
+             });
+             
+             // Reinicia o bot após o wipe para limpar cache em memória
+             const botContainer = await getComposeContainer('bot');
+             await botContainer.restart();
+             
+             res.json({ success: true, message: 'Sistema zerado (Leads, Sessões, Métricas e Inteligência) e Bot reiniciado' });
+        } else if (action === 'wipe_users') {
+             // Limpa apenas Leads e Sessões (Preserva Métricas)
+             console.log(`[SYSTEM AUDIT] USER DATA WIPE requested by IP: ${req.ip}`);
+             const dbContainer = await getComposeContainer('db');
+             const exec = await dbContainer.exec({
+                 Cmd: ['psql', '-U', process.env.DB_USER || 'whatabotz', '-d', process.env.DB_NAME || 'whatabotz_data', '-c', 'TRUNCATE TABLE leads, sessions, requests, fallback_logs, ai_suggestions RESTART IDENTITY CASCADE;'],
+                 AttachStdout: true,
+                 AttachStderr: true
+             });
+             const stream = await exec.start();
+             await new Promise((resolve, reject) => {
+                stream.on('end', resolve);
+                stream.on('error', reject);
+             });
+             
+             // Reinicia o bot
+             const botContainer = await getComposeContainer('bot');
+             await botContainer.restart();
+             
+             res.json({ success: true, message: 'Dados de usuários (Leads, Sessões e Fallbacks) excluídos e Bot reiniciado' });
+        } else if (action === 'export') {
+            // Export é pesado, enviamos resposta de processamento iniciado
+            exec(`bash ${scriptPath} export`, (error, stdout, stderr) => {
+                if (error) console.error('[EXPORT ERROR]', stderr);
+                console.log('[EXPORT OUTPUT]', stdout);
+            });
+            res.json({ success: true, message: 'Export process started. Check the root folder for the ZIP file soon.' });
+        }
+    } catch (err) {
+        console.error('[SYSTEM ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to perform system action' });
+    }
+});
+
+// === ROUTES FOR EXPORT RECIPIENTS ===
+app.get('/api/export-recipients', async (req, res) => {
+    try {
+        const result = await pool.query('SELECT * FROM export_recipients ORDER BY criado_em ASC');
+        res.json(result.rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch recipients' });
+    }
+});
+
+app.post('/api/export-recipients', async (req, res) => {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: 'Email is required' });
+
+    // Validação de email no backend
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email) || email.length > 100) {
+        return res.status(400).json({ error: 'Invalid email format' });
+    }
+
+    try {
+        const result = await pool.query(
+            'INSERT INTO export_recipients (email) VALUES ($1) ON CONFLICT (email) DO NOTHING RETURNING *',
+            [email]
+        );
+        res.json(result.rows[0] || { message: 'Email already exists' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to add recipient' });
+    }
+});
+
+app.delete('/api/export-recipients/:id', async (req, res) => {
+    const { id } = req.params;
+    
+    // Validação do ID (deve ser numérico)
+    if (!validateId(id)) {
+        return res.status(400).json({ error: 'Invalid ID format' });
+    }
+
+    try {
+        const result = await pool.query('DELETE FROM export_recipients WHERE id = $1 RETURNING id', [id]);
+        if (result.rowCount === 0) {
+            return res.status(404).json({ error: 'Recipient not found' });
+        }
+        console.log(`[AUDIT] Recipient ${id} deleted by IP: ${req.ip}`);
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to delete recipient' });
+    }
+});
+
+// === PDF EXPORT & EMAIL (COM RATE LIMIT DEDICADO) ===
+app.post('/api/leads/export-pdf', exportLimiter, async (req, res) => {
+    try {
+        const { startDate, endDate, name } = req.body;
+        let query = 'WHERE oculto = false';
+        const params = [];
+
+        if (name) {
+            params.push(`%${name}%`);
+            query += ` AND nome ILIKE $${params.length}`;
+        }
+
+        if (startDate && endDate) {
+            params.push(`${startDate} 00:00:00`);
+            query += ` AND salvo_em >= $${params.length}`;
+            params.push(`${endDate} 23:59:59`);
+            query += ` AND salvo_em <= $${params.length}`;
+        }
+        query = `SELECT * FROM leads ${query} ORDER BY salvo_em DESC`;
+
+        // 1. Buscar Leads
+        const leadsRes = await pool.query(query, params);
+
+        // 2. Gerar PDF Minimalista
+        const doc = new PDFDocument({ margin: 50 });
+        
+        // Define Headers para download direto no navegador
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename=leads_${new Date().toISOString().split('T')[0]}.pdf`);
+        
+        doc.pipe(res);
+
+        // Cabeçalho PDF
+        doc.fontSize(20).text('Relatório de Leads - Whatabotz', { align: 'center' });
+        doc.moveDown();
+        doc.fontSize(10).text(`Gerado em: ${new Date().toLocaleString('pt-BR')}`, { align: 'right' });
+        doc.moveDown();
+        doc.moveTo(50, doc.y).lineTo(550, doc.y).stroke();
+        doc.moveDown();
+
+        // Conteúdo
+        leadsRes.rows.forEach((lead, index) => {
+            doc.fontSize(12).fillColor('#333').text(`${index + 1}. ${lead.nome || 'Sem Nome'}`, { underline: true });
+            doc.fontSize(10).fillColor('#666').text(`Telefone: ${lead.telefone || 'N/A'}`);
+            doc.text(`E-mail: ${lead.email || 'N/A'}`);
+            doc.text(`Protocolo: ${lead.protocolo}`);
+            doc.text(`Fluxo: ${lead.tipo_fluxo}`);
+            doc.text(`Data: ${new Date(lead.salvo_em).toLocaleString('pt-BR')}`);
+            
+            if (lead.detalhes && Object.keys(lead.detalhes).length > 0) {
+                doc.text('Demanda:');
+                Object.entries(lead.detalhes).forEach(([k, v]) => {
+                    doc.text(`  - ${k}: ${v}`, { indent: 15 });
+                });
+            }
+            doc.moveDown();
+        });
+
+        doc.end();
+        console.log(`[AUDIT] PDF report generated (${leadsRes.rows.length} leads) by IP: ${req.ip}`);
+    } catch (err) {
+        console.error('Error generating PDF:', err);
+        if (!res.headersSent) {
+            res.status(500).json({ error: 'Failed to generate PDF.' });
+        }
+    }
+});
+
+// === CSV EXPORT ===
+app.post('/api/leads/export-csv', exportLimiter, async (req, res) => {
+    try {
+        const { startDate, endDate, name } = req.body;
+        let query = 'WHERE oculto = false';
+        const params = [];
+
+        if (name) {
+            params.push(`%${name}%`);
+            query += ` AND nome ILIKE $${params.length}`;
+        }
+
+        if (startDate && endDate) {
+            params.push(`${startDate} 00:00:00`);
+            query += ` AND salvo_em >= $${params.length}`;
+            params.push(`${endDate} 23:59:59`);
+            query += ` AND salvo_em <= $${params.length}`;
+        }
+        query = `SELECT * FROM leads ${query} ORDER BY salvo_em DESC`;
+
+        const result = await pool.query(query, params);
+        
+        let csvContent = "Data,Nome,Contato,Email,Protocolo,Fluxo\n";
+        result.rows.forEach(lead => {
+            const data = new Date(lead.salvo_em).toLocaleString('pt-BR').replace(/,/g, '');
+            const nome = lead.nome ? lead.nome.replace(/,/g, '') : 'N/A';
+            const contato = lead.telefone || 'N/A';
+            const email = lead.email || 'N/A';
+            csvContent += `${data},${nome},${contato},${email},${lead.protocolo},${lead.tipo_fluxo}\n`;
+        });
+
+        res.setHeader('Content-Type', 'text/csv');
+        res.setHeader('Content-Disposition', `attachment; filename=leads_export_${new Date().toISOString().split('T')[0]}.csv`);
+        res.send(csvContent);
+        
+        console.log(`[AUDIT] CSV report generated (${result.rows.length} leads) by IP: ${req.ip}`);
+    } catch (err) {
+        console.error('Error generating CSV:', err);
+        res.status(500).json({ error: 'Failed to generate CSV.' });
+    }
+});
+
+// === EXPORT VIA EMAIL ===
+app.post('/api/leads/export-email', exportLimiter, async (req, res) => {
+    try {
+        const { startDate, endDate, name, recipients } = req.body;
+        if (!recipients || !Array.isArray(recipients) || recipients.length === 0) {
+            return res.status(400).json({ error: 'At least one recipient is required' });
+        }
+
+        // 1. Buscar dados
+        let queryStr = 'WHERE oculto = false';
+        const params = [];
+        if (name) {
+            params.push(`%${name}%`);
+            queryStr += ` AND nome ILIKE $${params.length}`;
+        }
+        if (startDate && endDate) {
+            params.push(`${startDate} 00:00:00`);
+            queryStr += ` AND salvo_em >= $${params.length}`;
+            params.push(`${endDate} 23:59:59`);
+            queryStr += ` AND salvo_em <= $${params.length}`;
+        }
+        const leadsRes = await pool.query(`SELECT * FROM leads ${queryStr} ORDER BY salvo_em DESC`, params);
+        
+        // 2. Gerar PDF em buffer
+        const doc = new PDFDocument({ margin: 50 });
+        const buffers = [];
+        doc.on('data', buffers.push.bind(buffers));
+        
+        const promise = new Promise((resolve) => {
+            doc.on('end', () => {
+                const pdfData = Buffer.concat(buffers);
+                resolve(pdfData);
+            });
+        });
+
+        doc.fontSize(20).text('Relatório de Leads - Whatabotz', { align: 'center' });
+        doc.moveDown();
+        doc.fontSize(10).text(`Gerado em: ${new Date().toLocaleString('pt-BR')}`, { align: 'right' });
+        doc.moveDown();
+        doc.moveTo(50, doc.y).lineTo(550, doc.y).stroke();
+        doc.moveDown();
+
+        leadsRes.rows.forEach((lead, index) => {
+            doc.fontSize(12).fillColor('#333').text(`${index + 1}. ${lead.nome || 'Sem Nome'}`, { underline: true });
+            doc.fontSize(10).fillColor('#666').text(`Telefone: ${lead.telefone || 'N/A'}`);
+            doc.text(`E-mail: ${lead.email || 'N/A'}`);
+            doc.text(`Protocolo: ${lead.protocolo}`);
+            doc.text(`Fluxo: ${lead.tipo_fluxo}`);
+            doc.text(`Data: ${new Date(lead.salvo_em).toLocaleString('pt-BR')}`);
+            if (lead.detalhes && Object.keys(lead.detalhes).length > 0) {
+                doc.text('Demanda:');
+                Object.entries(lead.detalhes).forEach(([k, v]) => doc.text(`  - ${k}: ${v}`, { indent: 15 }));
+            }
+            doc.moveDown();
+        });
+        doc.end();
+
+        const pdfBuffer = await promise;
+
+        // 3. Configurar Transportador SMTP
+        const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: parseInt(process.env.SMTP_PORT),
+            secure: process.env.SMTP_PORT === '465', // true para 465, false para outras
+            auth: {
+                user: process.env.SMTP_USER,
+                pass: process.env.SMTP_PASS,
+            },
+        });
+
+        // 4. Enviar
+        const mailOptions = {
+            from: `"WhataBotz Reports" <${process.env.SMTP_USER}>`,
+            to: recipients.join(', '),
+            subject: `Relatório de Leads - ${new Date().toLocaleDateString('pt-BR')}`,
+            text: `Olá,\n\nSegue em anexo o relatório de leads solicitado via Dashboard.\nFiltros aplicados: ${name ? `Nome: ${name}` : 'Sem filtro de nome'} | Período: ${startDate || 'Início'} até ${endDate || 'Fim'}.\n\nAtenciosamente,\nEquipe WhataBotz`,
+            attachments: [
+                {
+                    filename: `leads_report_${new Date().toISOString().split('T')[0]}.pdf`,
+                    content: pdfBuffer
+                }
+            ]
+        };
+
+        await transporter.sendMail(mailOptions);
+        console.log(`[SMTP] Relatório enviado para ${recipients.join(', ')}`);
+        res.json({ success: true, message: 'Relatório enviado com sucesso!' });
+
+    } catch (err) {
+        console.error('[SMTP ERROR]', err);
+        res.status(500).json({ error: 'Erro ao enviar e-mail. Verifique as configurações SMTP.' });
+    }
+});
+
+// === GENERIC DATABASE CRUD ROUTES ===
+app.get('/api/db/tables', async (req, res) => {
+    try {
+        const result = await pool.query(`
+            SELECT table_name 
+            FROM information_schema.tables 
+            WHERE table_schema = 'public' 
+            AND table_type = 'BASE TABLE'
+            ORDER BY table_name;
+        `);
+        res.json(result.rows.map(row => row.table_name));
+    } catch (err) {
+        console.error('[DB EXPLORER ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to list tables' });
+    }
+});
+
+app.get('/api/db/tables/:table/columns', async (req, res) => {
+    const { table } = req.params;
+    if (!validateTableName(table)) return res.status(400).json({ error: 'Invalid table name' });
+
+    try {
+        // Get columns and types
+        const columnsResult = await pool.query(`
+            SELECT column_name, data_type, is_nullable, column_default
+            FROM information_schema.columns
+            WHERE table_name = $1 AND table_schema = 'public'
+            ORDER BY ordinal_position;
+        `, [table]);
+
+        // Identify primary key(s)
+        const pkResult = await pool.query(`
+            SELECT kcu.column_name
+            FROM information_schema.table_constraints tco
+            JOIN information_schema.key_column_usage kcu 
+              ON kcu.constraint_name = tco.constraint_name
+              AND kcu.table_schema = tco.table_schema
+              AND kcu.table_name = tco.table_name
+            WHERE tco.constraint_type = 'PRIMARY KEY' 
+              AND tco.table_name = $1 
+              AND tco.table_schema = 'public';
+        `, [table]);
+
+        res.json({
+            columns: columnsResult.rows,
+            primaryKeys: pkResult.rows.map(r => r.column_name)
+        });
+    } catch (err) {
+        console.error('[DB EXPLORER ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch table schema' });
+    }
+});
+
+app.get('/api/db/tables/:table/rows', async (req, res) => {
+    const { table } = req.params;
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 20));
+    const offset = (page - 1) * limit;
+
+    if (!validateTableName(table)) return res.status(400).json({ error: 'Invalid table name' });
+
+    try {
+        const countRes = await pool.query(`SELECT COUNT(*) FROM "${table}"`);
+        const total = parseInt(countRes.rows[0].count);
+
+        const dataRes = await pool.query(`SELECT * FROM "${table}" LIMIT $1 OFFSET $2`, [limit, offset]);
+
+        res.json({
+            data: dataRes.rows,
+            pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+        });
+    } catch (err) {
+        console.error('[DB EXPLORER ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch table rows' });
+    }
+});
+
+app.post('/api/db/tables/:table/rows', async (req, res) => {
+    const { table } = req.params;
+    const data = req.body;
+
+    if (!validateTableName(table)) return res.status(400).json({ error: 'Invalid table name' });
+
+    try {
+        const keys = Object.keys(data);
+        const values = Object.values(data);
+        const placeholders = keys.map((_, i) => `$${i + 1}`).join(', ');
+        const columns = keys.map(k => `"${k}"`).join(', ');
+
+        const query = `INSERT INTO "${table}" (${columns}) VALUES (${placeholders}) RETURNING *`;
+        const result = await pool.query(query, values);
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error('[DB CRUD ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to create record: ' + err.message });
+    }
+});
+
+app.put('/api/db/tables/:table/rows/:pk_col/:pk_val', async (req, res) => {
+    const { table, pk_col, pk_val } = req.params;
+    const data = req.body;
+
+    if (!validateTableName(table) || !validateTableName(pk_col)) return res.status(400).json({ error: 'Invalid parameters' });
+
+    try {
+        const keys = Object.keys(data);
+        const values = Object.values(data);
+        const setClause = keys.map((k, i) => `"${k}" = $${i + 1}`).join(', ');
+
+        const query = `UPDATE "${table}" SET ${setClause} WHERE "${pk_col}" = $${keys.length + 1} RETURNING *`;
+        const result = await pool.query(query, [...values, pk_val]);
+        
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Record not found' });
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error('[DB CRUD ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to update record: ' + err.message });
+    }
+});
+
+app.delete('/api/db/tables/:table/rows/:pk_col/:pk_val', async (req, res) => {
+    const { table, pk_col, pk_val } = req.params;
+
+    if (!validateTableName(table) || !validateTableName(pk_col)) return res.status(400).json({ error: 'Invalid parameters' });
+
+    try {
+        const query = `DELETE FROM "${table}" WHERE "${pk_col}" = $1 RETURNING *`;
+        const result = await pool.query(query, [pk_val]);
+        
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Record not found' });
+        res.json({ success: true, deleted: result.rows[0] });
+    } catch (err) {
+        console.error('[DB CRUD ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to delete record: ' + err.message });
+    }
+});
+
+// =====================================================
+// INTELIGÊNCIA: FEEDBACK LOOP DE LINGUAGEM
+// =====================================================
+
+// GET /api/intelligence/fallbacks — lista fallbacks para análise
+app.get('/api/intelligence/fallbacks', async (req, res) => {
+    try {
+        const resolved = req.query.resolved === 'true' ? true : false;
+        const limit = Math.min(parseInt(req.query.limit) || 50, 200);
+        const offset = parseInt(req.query.offset) || 0;
+
+        const result = await pool.query(
+            `SELECT id, phone_id, nome, message, intent_guess, nivel, context, resolved, created_at
+             FROM fallback_logs
+             WHERE resolved = $1
+             ORDER BY created_at DESC
+             LIMIT $2 OFFSET $3`,
+            [resolved, limit, offset]
+        );
+
+        const counts = await pool.query(
+            `SELECT
+               COUNT(*) FILTER (WHERE resolved = false) AS pending,
+               COUNT(*) FILTER (WHERE resolved = true)  AS resolved_count,
+               COUNT(*)                                  AS total
+             FROM fallback_logs`
+        );
+
+        res.json({
+            fallbacks: result.rows,
+            pagination: { limit, offset },
+            counts: counts.rows[0]
+        });
+    } catch (err) {
+        console.error('[Intelligence] Fallback list error:', err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// POST /api/intelligence/analyze — agrupa + chama IA + salva sugestões
+app.post('/api/intelligence/analyze', async (req, res) => {
+    try {
+        const { fallback_ids, custom_context } = req.body;
+        if (!Array.isArray(fallback_ids) || fallback_ids.length === 0) {
+            return res.status(400).json({ error: 'fallback_ids must be a non-empty array' });
+        }
+
+        // 1. Busca as mensagens
+        const placeholders = fallback_ids.map((_, i) => `$${i + 1}`).join(',');
+        const fbResult = await pool.query(
+            `SELECT id, message, intent_guess, context FROM fallback_logs WHERE id IN (${placeholders})`,
+            fallback_ids
+        );
+        const fallbacks = fbResult.rows;
+
+        // 2. Agrupamento simples por tokens em comum (40% threshold)
+        const tokenize = str => str.toLowerCase().split(/\s+/).filter(t => t.length > 2);
+        const groups = [];
+        const assigned = new Set();
+
+        for (const fb of fallbacks) {
+            if (assigned.has(fb.id)) continue;
+            const group = [fb];
+            assigned.add(fb.id);
+            const tokensA = tokenize(fb.message);
+
+            for (const other of fallbacks) {
+                if (assigned.has(other.id)) continue;
+                const tokensB = tokenize(other.message);
+                const common = tokensA.filter(t => tokensB.includes(t)).length;
+                const similarity = common / Math.min(tokensA.length, tokensB.length);
+                if (similarity >= 0.4) {
+                    group.push(other);
+                    assigned.add(other.id);
+                }
+            }
+            groups.push(group);
+        }
+
+        // 3. Busca config da IA e Perfil de Negócio
+        const aiCfgData = await pool.query(
+            `SELECT category, key, value FROM settings WHERE (category='ai' AND key IN ('provider_config', 'business_prompt')) OR (category='company' AND key='empresa')`
+        );
+        const aiCfg = aiCfgData.rows.find(r => r.key === 'provider_config')?.value || {};
+        const businessPrompt = aiCfgData.rows.find(r => r.key === 'business_prompt')?.value || 'Atendimento automatizado.';
+        const empresa = aiCfgData.rows.find(r => r.key === 'empresa')?.value || {};
+
+        const apiKey = aiCfg.apiKey;
+        const apiUrl = aiCfg.apiUrl || 'https://openrouter.ai/api/v1/chat/completions';
+        const model  = aiCfg.model  || 'meta-llama/llama-3.1-8b-instruct';
+
+        if (!apiKey || apiKey.includes('YOUR_KEY')) {
+            return res.status(400).json({ error: 'OpenRouter API key not configured in settings' });
+        }
+
+        // 4. Busca lista de intents existentes para dar contexto à IA
+        const intentsResult = await pool.query(
+            `SELECT key FROM settings WHERE category='intents'`
+        );
+        const existingIntents = intentsResult.rows.map(r => r.key).join(', ');
+
+        // 5. Para cada grupo, chama a IA e salva sugestão
+        const suggestions = [];
+
+        for (const group of groups) {
+            const msgs = group.map(fb => `- "${fb.message}" (intent_guess: ${fb.intent_guess || 'nenhuma'})`).join('\n');
+            const prompt = `Você é um Analista de Inteligência para um Chatbot de WhatsApp.
+SUA TAREFA: Avaliar se as mensagens abaixo devem ser ensinadas ao bot ou DESCARTADAS (off-topic).
+
+PERFIL DO NEGÓCIO:
+- Nome: ${empresa.nome || 'Empresa'}
+- Segmento: ${empresa.segmento || 'Serviços'}
+- Instruções Atuais: ${businessPrompt}
+
+${custom_context ? `[CONTEXTO ADICIONAL DA ANÁLISE]:\n${custom_context}\n` : ''}
+
+CATEGORIAS PARA "ignore":
+- Assuntos completamente fora do segmento do negócio.
+- Curiosidades inúteis, piadas ofensivas ou testes sem sentido ("asdasd").
+
+REGRAS DE ANÁLISE:
+1. Só use "keyword" ou "intent" se a mensagem for claramente um interesse nos serviços descritos no perfil do negócio.
+2. Identifique quais os gatilhos (palavras-chave) que mais representam a intenção do usuário.
+3. Se a mensagem for compatível com uma intenção existente (${existingIntents}), sugira usá-la.
+
+MENSAGENS DO GRUPO PARA ANALISAR:
+${msgs}
+
+RESPOSTA OBRIGATÓRIA EM JSON VÁLIDO:
+{
+  "suggestion_type": "keyword" | "intent" | "ignore",
+  "target_intent": "nome_da_intent_existente_ou_null",
+  "suggestion": "Explique por que é relevante para este negócio específico ou por que deve ser ignorado.",
+  "payload": { "gatilhos": ["palavra1", "palavra2"] },
+  "confidence": 0.95
+}`;
+
+            try {
+                const aiResp = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        model,
+                        messages: [{ role: 'user', content: prompt }],
+                        max_tokens: 400,
+                        temperature: 0.1
+                    })
+                });
+
+                const aiData = await aiResp.json();
+                const rawContent = aiData.choices?.[0]?.message?.content || '';
+
+                // Extrai JSON da resposta (pode vir com markdown)
+                const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
+                if (!jsonMatch) continue;
+
+                const parsed = JSON.parse(jsonMatch[0]);
+                const groupIds = group.map(fb => fb.id);
+
+                const insertResult = await pool.query(
+                    `INSERT INTO ai_suggestions
+                       (fallback_ids, suggestion_type, target_intent, suggestion, payload, confidence)
+                     VALUES ($1, $2, $3, $4, $5, $6)
+                     RETURNING *`,
+                    [
+                        groupIds,
+                        parsed.suggestion_type || 'keyword',
+                        parsed.target_intent || null,
+                        parsed.suggestion || '',
+                        JSON.stringify(parsed.payload || {}),
+                        parseFloat(parsed.confidence) || 0.0
+                    ]
+                );
+                suggestions.push(insertResult.rows[0]);
+            } catch (aiErr) {
+                console.error('[Intelligence] AI call error:', aiErr.message);
+            }
+        }
+
+        res.json({ suggestions_created: suggestions.length, suggestions });
+    } catch (err) {
+        console.error('[Intelligence] Analyze error:', err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// POST /api/intelligence/apply/:id — aplica sugestão aprovada nos gatilhos
+app.post('/api/intelligence/apply/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!validateId(id)) return res.status(400).json({ error: 'Invalid ID' });
+
+        // 1. Busca a sugestão
+        const suggResult = await pool.query(
+            `SELECT * FROM ai_suggestions WHERE id = $1`, [id]
+        );
+        if (suggResult.rows.length === 0) return res.status(404).json({ error: 'Suggestion not found' });
+        const sugg = suggResult.rows[0];
+
+        if (sugg.applied) return res.status(409).json({ error: 'Already applied' });
+
+        // 2. Se for keyword, aplica no settings/intents
+        let applied_count = 0;
+        if (sugg.suggestion_type === 'keyword' && sugg.target_intent && sugg.payload?.gatilhos) {
+            const intentResult = await pool.query(
+                `SELECT value FROM settings WHERE category='intents' AND key=$1`,
+                [sugg.target_intent]
+            );
+
+            if (intentResult.rows.length > 0) {
+                const intentData = intentResult.rows[0].value;
+                const existingGatilhos = intentData.gatilhos || [];
+                const newGatilhos = [...new Set([...existingGatilhos, ...sugg.payload.gatilhos])];
+                intentData.gatilhos = newGatilhos;
+
+                await pool.query(
+                    `UPDATE settings SET value = $1, updated_at = NOW()
+                     WHERE category='intents' AND key=$2`,
+                    [JSON.stringify(intentData), sugg.target_intent]
+                );
+                applied_count = sugg.payload.gatilhos.length;
+            }
+        }
+
+        // 3. Marca sugestão como aplicada
+        await pool.query(
+            `UPDATE ai_suggestions SET approved = true, applied = true WHERE id = $1`, [id]
+        );
+
+        // 4. Marca os fallbacks como resolvidos
+        if (Array.isArray(sugg.fallback_ids) && sugg.fallback_ids.length > 0) {
+            await pool.query(
+                `UPDATE fallback_logs SET resolved = true WHERE id = ANY($1)`,
+                [sugg.fallback_ids]
+            );
+        }
+
+        res.json({
+            success: true,
+            intent: sugg.target_intent,
+            new_triggers_added: applied_count,
+            fallbacks_resolved: sugg.fallback_ids?.length || 0
+        });
+    } catch (err) {
+        console.error('[Intelligence] Apply error:', err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// POST /api/intelligence/dismiss/:id — descarta sugestão sem aplicar
+app.post('/api/intelligence/dismiss/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!validateId(id)) return res.status(400).json({ error: 'Invalid ID' });
+        await pool.query(`UPDATE ai_suggestions SET applied = false, approved = false WHERE id = $1`, [id]);
+        // marca fallbacks como resolved para tirar da fila (foram descartados)
+        const sugg = await pool.query(`SELECT fallback_ids FROM ai_suggestions WHERE id=$1`, [id]);
+        if (sugg.rows[0]?.fallback_ids?.length) {
+            await pool.query(`UPDATE fallback_logs SET resolved=true WHERE id=ANY($1)`, [sugg.rows[0].fallback_ids]);
+        }
+        await pool.query(`DELETE FROM ai_suggestions WHERE id=$1`, [id]);
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// GET /api/intelligence/suggestions — lista sugestões pendentes
+app.get('/api/intelligence/suggestions', async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT * FROM ai_suggestions WHERE applied = false ORDER BY confidence DESC, created_at DESC`
+        );
+        res.json({ suggestions: result.rows });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// === HEALTH CHECK ===
+
+app.get('/health', (req, res) => {
+    res.json({ status: 'OK', message: 'API is running' });
+});
+
+// === ERROR HANDLER GLOBAL ===
+app.use((err, req, res, next) => {
+    if (err.message && err.message.includes('CORS')) {
+        return res.status(403).json({ error: 'CORS: Origin not allowed' });
+    }
+    console.error('[UNHANDLED ERROR]', err);
+    res.status(500).json({ error: 'Internal Server Error' });
+});
+
+ensureLegacyTables()
+    .then(() => {
+        app.listen(port, () => {
+            console.log(`🚀 Whatabotz API running on http://localhost:${port}`);
+            console.log(`🛡️ Security: Helmet, CORS restritivo, Rate Limiting ativados`);
+        });
+    })
+    .catch((err) => {
+        console.error('❌ Failed to initialize API schema:', err);
+        process.exit(1);
+    });

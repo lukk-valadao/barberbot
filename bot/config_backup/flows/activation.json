@@ -1,0 +1,15 @@
+{
+  "nome": "Ativação de Licença",
+  "passos": [
+    {
+      "key": "hwid",
+      "pergunta": "🚀 *Excelente escolha!*\n\nPara gerar sua licença, preciso de um detalhe:\n\n👉 Por favor, digite o seu **Código de Hardware (HWID)** que aparece na tela do seu programa:",
+      "validacao": null
+    },
+    {
+      "key": "chave_ativacao",
+      "pergunta": "Perfeito! Agora, por favor, informe o seu **Código de Ativação** (Key) que você recebeu ao realizar a compra:",
+      "validacao": null
+    }
+  ]
+}

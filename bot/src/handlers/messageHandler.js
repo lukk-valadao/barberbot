@@ -1,0 +1,1469 @@
+const fs = require('fs-extra');
+const path = require('path');
+const db = require('../services/DatabaseService');
+const aiService = require('../services/AIService');
+const AvailabilityService = require('../services/AvailabilityService');
+const BookingService = require('../services/BookingService');
+const { exec } = require('child_process');
+const { MessageMedia } = require('whatsapp-web.js');
+const axios = require('axios');
+
+class MessageHandler {
+  constructor(loader, configs) {
+    this.loader = loader;
+    this.configs = configs;
+    this.estados = {};
+    this.REPORTS_DIR = path.join(__dirname, '../../reports');
+
+    // Configuração para notificações no Dashboard
+    this.API_INTERNAL_URL = 'http://api:3001/api/internal/notify';
+    this.API_KEY = process.env.ADMIN_API_KEY;
+
+    this.metricas = {
+      total_mensagens: 0, respostas_corretas: 0, fallbacks_acionados: 0,
+      fluxos_concluidos: 0, comandos_globais: 0, intencoes_nao_mapeadas: [], ultima_coleta: null
+    };
+    this.availabilityService = new AvailabilityService(configs);
+    this.bookingService = new BookingService(configs);
+    this.contadorMetricas = 0;
+    this._ensureReportsDir();
+
+    this.conversacional = {
+      saudacoes: ['oi', 'ola', 'olá', 'eae', 'eai', 'oie', 'salve', 'bom dia', 'boa tarde', 'boa noite', 'hey', 'hello', 'opa', 'buenas', 'alô', 'alo', 'ol', 'oii', 'oiii', 'oiiii', 'oieee', 'fala', 'opa mestre', 'boa', 'bom', 'opa parceiro'],
+      despedidas: ['tchau', 'adeus', 'até logo', 'ate logo', 'flw', 'falou', 'bye', 'goodbye', 'até mais', 'ate mais', 'encerrar', 'fim', 'finalizar', 'fui', 'vou indo', 'tamo junto', 'abraço', 'abracos', 'vlw flw', 'ate a proxima', 'fui mestre'],
+      agradecimentos: ['obrigado', 'obrigada', 'valeu', 'vlw', 'thanks', 'thank you', 'grato', 'grata', 'agradeço', 'agradece', 'brigado', 'brigada', 'obrig', 'vlwzao'],
+      confirmacoes: ['ok', 'beleza', 'entendi', 'certo', 'correto', 'show', 'joia', 'blz', 'tá bom', 'ta bom', 'combinado', 'pode', 'ss', 'sim', 'bora', 'fechado', 'fechou', 'dale', 'top'],
+      atencao: ['tem alguém', 'tem alguem', 'ei', 'opa', 'alô', 'alo', 'tá aí', 'ta ai', 'me ouviu', 'me escuta', 'cade', 'sumiu'],
+      meta: ['voce e um robo', 'voce e robo', 'e um robo', 'e robo', 'voce e bot', 'voce e ia', 'voce e humana', 'voce e humano', 'falo com quem', 'quem fala', 'quem esta falando', 'quem e voce', 'quem e vc', 'identidade', 'voce e real', 'humano ou robo']
+    };
+
+    this._nomesInvalidos = new Set([
+      'eu', 'tu', 'ele', 'ela', 'nós', 'eles', 'elas', 'você', 'vc', 'cê', 'vcs',
+      'o', 'a', 'os', 'as', 'um', 'uma', 'uns', 'umas', 'meu', 'minha', 'seu', 'sua',
+      'sim', 'não', 'nao', 'ok', 'beleza', 'menu', 'voltar', 'inicio', 'início',
+      'oi', 'ola', 'obrigado', 'obrigada', 'valeu', 'tchau', 'fui', 'sair', 'parar',
+      'quero', 'preciso', 'gostaria', 'estou', 'vou', 'queria', 'pergunta', 'duvida',
+      'esqueci', 'lembrei', 'pera', 'espera', 'ah', 'oh', 'talvez', 'não sei', 'sei la', 'sei lá', 'que', 'qual', 'quem', 'onde', 'como', 'pq', 'por', 'pra', 'para', 'de', 'do', 'da',
+      // Termos de serviço/intenção que não são nomes
+      'bot', 'bots', 'robo', 'robô', 'automacao', 'automação', 'automatizar', 'automatizacao',
+      'integracao', 'integração', 'integrar', 'consultoria', 'consultor',
+      'servico', 'serviço', 'sistema', 'atendimento', 'whatsapp', 'chatbot',
+      'orcamento', 'orçamento', 'contratar', 'contratacao', 'proposta', 'plano',
+      'preco', 'preço', 'valor', 'investimento', 'quanto', 'como', 'quando', 'ajuda', 'help'
+    ]);
+  }
+
+  async _ensureReportsDir() { try { await fs.ensureDir(this.REPORTS_DIR); } catch { } }
+
+  async _notifyDashboard(type, data = {}) {
+    try {
+      if (!this.API_KEY) return;
+      await axios.post(this.API_INTERNAL_URL, { type, data }, {
+        headers: { 'x-api-key': this.API_KEY },
+        timeout: 2000 // Timeout curto para não travar o bot
+      });
+    } catch (err) {
+      console.error('[NOTIFY] Erro ao avisar Dashboard:', err.message);
+    }
+  }
+
+  _render(template, vars = {}) {
+    if (!template) return '';
+    return template.replace(/{?{([\w.]+)}?}/g, (match, key) => {
+      const value = key.split('.').reduce((obj, k) => obj?.[k], vars);
+      return value !== undefined && value !== '' ? value : (vars[key] !== undefined ? vars[key] : match);
+    });
+  }
+
+  _getBaseVars(estado = {}) {
+    const emp = this.configs.company?.empresa || {};
+    const bot = this.configs.company?.bot || {};
+    
+    // Sugestão simples de gênero
+    let genero = 'neutro';
+    if (estado.nome) {
+      const nomeLower = estado.nome.toLowerCase();
+      if (nomeLower.endsWith('a') || ['beatriz', 'iris', 'ruth', 'alice'].includes(nomeLower)) genero = 'feminino';
+      else if (nomeLower.endsWith('o') || nomeLower.endsWith('e') || ['igor', 'luis', 'luiz', 'vitor'].includes(nomeLower)) genero = 'masculino';
+    }
+
+    const vars = {
+      nome: estado.nome || 'amigo(a)',
+      genero_sugerido: genero,
+      empresa: emp.nome || 'Nossa Empresa',
+      segmento: emp.segmento || 'tecnologia',
+      bot_nome: bot.nome || 'WhataBotz',
+      saudacao: this._getSaudacao(),
+      tempo_resposta: emp.tempo_resposta || '24h',
+      telefone: emp.telefone || emp.telefone_atendimento || '-',
+      email: emp.email || '-',
+      site: emp.site || '-',
+      horario_funcionamento: emp.horario_funcionamento || '-',
+      pagamento: (emp.formas_pagamento || []).join(', ') || 'A combinar',
+      endereco: emp.endereco_completo || '-',
+      maps: emp.maps_link || '-'
+    };
+
+    // --- BLOCOS DINÂMICOS PARA O NOVO PROMPT DASHBOARD ---
+    vars.EMPRESA_INFO = `Nome: ${vars.empresa}\nSegmento: ${vars.segmento}\nEmail: ${vars.email}\nSite: ${vars.site}`;
+    
+    // 🔥 CORREÇÃO: Pega a lista real de serviços (não apenas os do menu)
+    const allServices = this._getServicesList();
+    vars.PRODUTOS_SERVICOS = allServices.length > 0
+      ? allServices.map(s => `- ${s.nome}: R$ ${Number(s.valor || 0).toFixed(2)}${s.descricao ? ` (${s.descricao})` : ''}`).join('\n')
+      : 'Nenhum serviço mapeado no momento.';
+
+    vars.PRECOS_CONDICOES = `Pagamento: ${vars.pagamento}\nTempo de resposta: ${vars.tempo_resposta}`;
+    vars.LOCALIZACAO = `Endereço: ${vars.endereco}\nHorário: ${vars.horario_funcionamento}\nGoogle Maps: ${vars.maps}`;
+    vars.REGRAS = `1. TRATAMENTO DE PIADAS/MATH: Se o cliente fizer perguntas bobas ou piadas, responda de forma CURTA e EDUCADA.\n2. PROIBIÇÕES: É ESTRITAMENTE PROIBIDO inventar preços ou prazos.\n3. REDIRECIONAMENTO: Quando o assunto for SÉRIO (Suporte Humano ou Reclamações), peça para ele digitar "4" (ou a opção de Atendente) para falar com a equipe.`;
+
+    return vars;
+  }
+
+  // 📝 RECUPERA MENSAGEM CONFIGURÁVEL COM FALLBACK
+  _getMsg(path, fallback) {
+    if (!this.configs.messages) return fallback;
+    const parts = path.split('.');
+    let cur = this.configs.messages;
+    for (const p of parts) {
+      if (!cur || cur[p] === undefined) return fallback;
+      cur = cur[p];
+    }
+    return cur !== null ? cur : fallback;
+  }
+
+  // 🎭 UTILITÁRIOS DE UX
+  _delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+  async _typing(chat, message = '') {
+    try {
+      await chat.sendStateTyping();
+      const base = message.length < 15 ? 600 : 1800;
+      const variation = Math.floor(Math.random() * 600);
+      await this._delay(base + variation);
+    } catch { await this._delay(400); }
+  }
+
+  async _send(client, target, message) {
+    try {
+      const chatId = target.includes('@') ? target : `${target}@c.us`;
+
+      // Simulação de escrita (Bot "Digitando...")
+      try {
+        const chat = await client.getChatById(chatId);
+        await this._typing(chat, message);
+      } catch (e) {
+        // Silencioso se falhar
+      }
+
+      // Rastreia a última resposta enviada para detecção de loop
+      const estado = this.getEstado(target);
+      if (estado) {
+        estado.ultima_resposta = message;
+      }
+
+      this.registrarHistorico(target, 'bot', message);
+      return client.sendMessage(chatId, message);
+    } catch (error) {
+      console.error('Erro ao enviar mensagem:', error);
+    }
+  }
+
+  _normalizar(txt) { return txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\s]/g, ' ').trim(); }
+  _extrairNumero(txt) { return txt.replace(/\D/g, ''); }
+  _formatarTelefone(tel) {
+    const limpo = tel.replace(/\D/g, '');
+    if (limpo.length === 11) return limpo.replace(/(\d{2})(\d{5})(\d{4})/, '($1) $2-$3');
+    if (limpo.length === 10) return limpo.replace(/(\d{2})(\d{4})(\d{4})/, '($1) $2-$3');
+    return tel;
+  }
+  _validarTelefone(tel) { return /^\d{10,11}$/.test(tel.replace(/\D/g, '')); }
+  _validarEmail(email) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email); }
+  _getSaudacao() {
+    const d = new Date();
+    // Forçar o horário para Brasília (UTC-3)
+    const offsetBr = -3;
+    const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
+    const nd = new Date(utc + (3600000 * offsetBr));
+    const h = nd.getHours();
+    return h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite';
+  }
+  _gerarProtocolo() { return '#' + Math.random().toString(36).substr(2, 6).toUpperCase(); }
+
+  _matchDespedida(texto) {
+    const norm = this._normalizar(texto);
+    const words = norm.split(/\s+/);
+    if (words.length <= 3) return this.conversacional.despedidas.some(d => norm.includes(this._normalizar(d)));
+    return this.conversacional.despedidas.some(d => {
+      const dNorm = this._normalizar(d);
+      return norm === dNorm || norm.startsWith(dNorm + ' ') || norm.endsWith(' ' + dNorm) || norm.includes(' ' + dNorm + ' ');
+    });
+  }
+
+  getEstado(userId) {
+    if (!this.estados[userId]) {
+      this.estados[userId] = {
+        nome: null, etapa: 'inicio', fluxo_atual: null, passo_atual: 0, contexto: {},
+        aguardando_validacao: null, historico: [], contador_fallback: 0,
+        servico_selecionado: null, protocolo_atual: null
+      };
+    }
+    return this.estados[userId];
+  }
+
+  // Novo método para carregar do DB
+  async carregarEstado(userId) {
+    const session = await db.getSession(userId);
+    if (!session) {
+      // 🔥 RESET MANUAL: Se o dado foi apagado do banco de dados (ex: via Dashboard),
+      // limpamos também a memória RAM do robô para que ele "esqueça" o usuário.
+      if (this.estados[userId]) {
+        console.log(`[SESSION RESET] Limpando memória RAM para o usuário: ${userId}`);
+        delete this.estados[userId];
+      }
+      return this.getEstado(userId);
+    }
+    
+    this.estados[userId] = {
+      ...this.getEstado(userId),
+      ...session,
+      contexto: typeof session.contexto === 'string' ? JSON.parse(session.contexto) : (session.contexto || {})
+    };
+    return this.getEstado(userId);
+  }
+
+  async salvarEstado(userId) {
+    const estado = this.getEstado(userId);
+    await db.saveSession(userId, estado);
+  }
+
+  registrarHistorico(userId, autor, mensagem) {
+    const estado = this.getEstado(userId);
+    estado.historico.push({ autor, mensagem: mensagem.substring(0, 200), timestamp: new Date().toISOString() });
+    if (estado.historico.length > 15) estado.historico = estado.historico.slice(-15);
+  }
+
+  // 🔥 CORREÇÃO: Smart Reset - preserva telefone/email se configurado
+  _resetState(estado, novaEtapa = null, preservarContato = false) {
+    estado.fluxo_atual = null; estado.passo_atual = 0; estado.aguardando_validacao = null;
+    estado.servico_selecionado = null; estado.contador_fallback = 0;
+
+    // 🔥 Preserva contato se solicitado (para Smart Pre-fill)
+    if (!preservarContato) {
+      estado.contexto = {};
+      estado.contato_confirmado = false; // 🔥 CORREÇÃO Etapa 3: reseta confirmação ao limpar contato
+    } else {
+      const contatoSalvo = { telefone: estado.contexto.telefone, email: estado.contexto.email };
+      estado.contexto = contatoSalvo;
+      estado.contato_confirmado = false; // 🔥 CORREÇÃO Etapa 3: força re-confirmação mesmo preservando contato
+    }
+
+    if (novaEtapa) estado.etapa = novaEtapa;
+  }
+
+  async _enviarMenu(client, chatId, estado) {
+    const vars = this._getBaseVars(estado);
+    const menuTexto = (this.configs.menu?.principal || []).map(i => `${i.id}️⃣ ${i.titulo}`).join('\n');
+    const template = this.configs.messages?.greetings?.menu_principal || 'Perfeito, *{nome}*! 😊\n\nComo posso te ajudar?\n\n{menu}\n{dica}';
+    const mensagem = this._render(template, { ...vars, menu: menuTexto, dica: this.configs.menu?.dica || '' });
+    return this._send(client, chatId, mensagem);
+  }
+
+  _getServicesList() {
+    return Array.isArray(this.configs.services?.lista) ? this.configs.services.lista.filter(service => service?.ativo !== false) : [];
+  }
+
+  _getStaffList() {
+    return Array.isArray(this.configs.company?.staff) ? this.configs.company.staff.filter(person => person?.ativo !== false) : [];
+  }
+
+  _formatDateLabel(dateStr) {
+    return new Date(`${dateStr}T00:00:00`).toLocaleDateString('pt-BR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit'
+    });
+  }
+
+  _getServiceByInput(texto) {
+    const services = this._getServicesList();
+    const normalized = this._normalizar(texto);
+    const num = this._extrairNumero(texto);
+
+    if (/^\d+$/.test(num) && services[Number(num) - 1]) {
+      return services[Number(num) - 1];
+    }
+
+    return services.find(service =>
+      normalized === this._normalizar(service.nome) ||
+      normalized.includes(this._normalizar(service.nome)) ||
+      normalized === this._normalizar(service.id)
+    );
+  }
+
+  _getProfessionalByInput(texto) {
+    const staff = this._getStaffList();
+    const normalized = this._normalizar(texto);
+    const num = this._extrairNumero(texto);
+
+    if (num === String(staff.length + 1) || normalized.includes('tanto faz')) {
+      return { id: null, nome: 'Tanto faz' };
+    }
+
+    if (/^\d+$/.test(num) && staff[Number(num) - 1]) {
+      return staff[Number(num) - 1];
+    }
+
+    return staff.find(person =>
+      normalized === this._normalizar(person.nome) ||
+      normalized.includes(this._normalizar(person.nome)) ||
+      normalized === this._normalizar(person.id)
+    );
+  }
+
+  async _sendQuickAvailability(client, chatId) {
+    const quickSlots = await this.availabilityService.getQuickAvailableSlots({ limit: 5 });
+    if (quickSlots.length === 0) {
+      return this._send(client, chatId, 'No momento não encontrei horários disponíveis. Tente novamente em instantes ou fale com um atendente.');
+    }
+
+    const lines = quickSlots.map(slot => `• ${slot.labelDate} às ${slot.time}${slot.professionalName ? ` com ${slot.professionalName}` : ''}`);
+    return this._send(client, chatId, `🕒 *Próximos horários disponíveis*\n\n${lines.join('\n')}\n\nSe quiser, digite *1* para agendar.`);
+  }
+
+  _clearBookingState(estado) {
+    delete estado.contexto.booking;
+  }
+
+  async _startBookingFlow(client, chatId, estado) {
+    const rules = this.configs.company?.booking_rules || {};
+    const limitCheck = await this.bookingService.canUserCreateBooking(chatId);
+
+    if (!limitCheck.allowed) {
+      return this._send(client, chatId, `Você já possui ${limitCheck.activeBookings} agendamento(s) ativo(s). Para seguir, fale com um atendente e ajuste um dos horários primeiro.`);
+    }
+
+    estado.fluxo_atual = 'agendamento';
+    estado.etapa = 'menu';
+    estado.passo_atual = 0;
+    estado.aguardando_validacao = null;
+    estado.contexto.booking = {
+      serviceId: null,
+      professionalId: rules.allow_professional_choice === false ? null : undefined,
+      date: null,
+      time: null,
+      slot: null,
+      dateOptions: [],
+      timeOptions: []
+    };
+
+    const prompt = this._getMsg('flow_control.booking_service_prompt', 'Qual serviço você deseja?\n\n1 - Corte\n2 - Barba\n3 - Corte + Barba\n4 - Sobrancelha');
+    const services = this._getServicesList();
+    const dynamicPrompt = services.length > 0
+      ? `Qual serviço você deseja?\n\n${services.map((service, index) => `${index + 1} - ${service.nome}`).join('\n')}`
+      : prompt;
+
+    const startMsg = this._getMsg('flow_control.booking_start', 'Fechou! Vamos montar seu agendamento 👊');
+    await this._send(client, chatId, this._render(startMsg, this._getBaseVars(estado)));
+    return this._send(client, chatId, dynamicPrompt);
+  }
+
+  async _sendBookingDateOptions(client, chatId, estado, service, professionalId = null) {
+    const dates = await this.availabilityService.getAvailableDates({ service, professionalId, limit: 5 });
+    estado.contexto.booking.dateOptions = dates;
+
+    if (dates.length === 0) {
+      const emptyMsg = this.configs.flows?.booking?.empty_slots_message || 'No momento não encontrei horários livres para essa opção. Quer tentar outra data ou outro profissional?';
+      return this._send(client, chatId, emptyMsg);
+    }
+
+    const prompt = this._getMsg('flow_control.booking_date_prompt', 'Escolha uma data para o atendimento:');
+    const options = dates.map((item, index) => `${index + 1} - ${item.label}`).join('\n');
+    return this._send(client, chatId, `${prompt}\n\n${options}`);
+  }
+
+  async _sendBookingTimeOptions(client, chatId, estado, service, date, professionalId = null) {
+    const times = await this.availabilityService.getAvailableTimes({ service, date, professionalId, limit: 8 });
+    estado.contexto.booking.timeOptions = times;
+
+    if (times.length === 0) {
+      const emptyMsg = this.configs.flows?.booking?.empty_slots_message || 'No momento não encontrei horários livres para essa opção. Quer tentar outra data ou outro profissional?';
+      return this._send(client, chatId, emptyMsg);
+    }
+
+    const prompt = this._getMsg('flow_control.booking_time_prompt', 'Estes são os horários disponíveis:');
+    const options = times.map((slot, index) => `${index + 1} - ${slot.start}${slot.professionalName ? ` (${slot.professionalName})` : ''}`).join('\n');
+    return this._send(client, chatId, `${prompt}\n\n${options}`);
+  }
+
+  async _processBookingFlow(client, msg, estado, texto) {
+    const booking = estado.contexto.booking || {};
+    const services = this._getServicesList();
+    const staff = this._getStaffList();
+
+    if (!booking.serviceId) {
+      const service = this._getServiceByInput(texto);
+      if (!service) {
+        const prompt = this._getMsg('flow_control.booking_service_prompt', 'Qual serviço você deseja?');
+        return this._send(client, msg.from, `${prompt}\n\n${services.map((item, index) => `${index + 1} - ${item.nome}`).join('\n')}`);
+      }
+
+      booking.serviceId = service.id;
+      booking.serviceName = service.nome;
+      booking.durationMin = service.duracao_min;
+
+      const allowProfessionalChoice = this.configs.company?.booking_rules?.allow_professional_choice !== false;
+      if (allowProfessionalChoice && staff.length > 0) {
+        const prompt = this._getMsg('flow_control.booking_professional_prompt', 'Quer escolher um profissional?');
+        return this._send(client, msg.from, `${prompt}\n\n${staff.map((person, index) => `${index + 1} - ${person.nome}`).join('\n')}\n${staff.length + 1} - Tanto faz`);
+      }
+
+      booking.professionalId = null;
+      booking.professionalName = 'Tanto faz';
+      return this._sendBookingDateOptions(client, msg.from, estado, service, null);
+    }
+
+    if (booking.professionalId === undefined) {
+      const professional = this._getProfessionalByInput(texto);
+      if (!professional && texto.trim()) {
+        const prompt = this._getMsg('flow_control.booking_professional_prompt', 'Quer escolher um profissional?');
+        return this._send(client, msg.from, `${prompt}\n\n${staff.map((person, index) => `${index + 1} - ${person.nome}`).join('\n')}\n${staff.length + 1} - Tanto faz`);
+      }
+
+      booking.professionalId = professional?.id || null;
+      booking.professionalName = professional?.nome || 'Tanto faz';
+      const service = services.find(item => item.id === booking.serviceId);
+      return this._sendBookingDateOptions(client, msg.from, estado, service, booking.professionalId);
+    }
+
+    if (!booking.date) {
+      const num = this._extrairNumero(texto);
+      const selectedDate = booking.dateOptions?.[Number(num) - 1];
+      if (!selectedDate) {
+        const service = services.find(item => item.id === booking.serviceId);
+        return this._sendBookingDateOptions(client, msg.from, estado, service, booking.professionalId);
+      }
+
+      booking.date = selectedDate.value;
+      const service = services.find(item => item.id === booking.serviceId);
+      return this._sendBookingTimeOptions(client, msg.from, estado, service, booking.date, booking.professionalId);
+    }
+
+    if (!booking.time) {
+      const num = this._extrairNumero(texto);
+      const selectedSlot = booking.timeOptions?.[Number(num) - 1];
+      if (!selectedSlot) {
+        const service = services.find(item => item.id === booking.serviceId);
+        return this._sendBookingTimeOptions(client, msg.from, estado, service, booking.date, booking.professionalId);
+      }
+
+      booking.time = selectedSlot.start;
+      booking.slot = selectedSlot;
+      booking.professionalId = selectedSlot.professionalId;
+      booking.professionalName = selectedSlot.professionalName;
+
+      const template = this.configs.flows?.booking?.confirmation_template || 'Confirmar agendamento?\n\nServiço: {servico}\nProfissional: {profissional}\nData: {data}\nHora: {hora}\n\n1 - Confirmar\n2 - Cancelar';
+      return this._send(client, msg.from, this._render(template, {
+        ...this._getBaseVars(estado),
+        servico: booking.serviceName,
+        profissional: booking.professionalName || 'A definir',
+        data: this._formatDateLabel(booking.date),
+        hora: booking.time
+      }));
+    }
+
+    const normalized = this._normalizar(texto);
+    const confirm = ['1', 'sim', 'confirmar', 'confirmo', 's'].includes(normalized);
+    const cancel = ['2', 'cancelar', 'nao', 'não', 'n'].includes(normalized);
+
+    if (cancel) {
+      this._clearBookingState(estado);
+      estado.fluxo_atual = null;
+      const cancelMsg = this._getMsg('flow_control.booking_cancelled', 'Tudo certo! Cancelamos essa solicitação. Se quiser, digite "menu" para começar de novo.');
+      return this._send(client, msg.from, cancelMsg);
+    }
+
+    if (!confirm) {
+      return this._send(client, msg.from, 'Responda com *1* para confirmar ou *2* para cancelar.');
+    }
+
+    const service = services.find(item => item.id === booking.serviceId);
+    const latestTimes = await this.availabilityService.getAvailableTimes({
+      service,
+      date: booking.date,
+      professionalId: booking.professionalId
+    });
+    const slot = latestTimes.find(item =>
+      item.start === booking.slot?.start &&
+      item.professionalId === booking.slot?.professionalId
+    );
+
+    if (!slot) {
+      booking.time = null;
+      booking.slot = null;
+      return this._send(client, msg.from, 'Esse horário acabou de ficar indisponível. Vou te mostrar as opções atualizadas.');
+    }
+
+    await this.bookingService.createBooking({
+      userId: msg.from,
+      estado,
+      service,
+      slot
+    });
+
+    // Notifica o Dashboard (Som de PING específico para agendamento)
+    this._notifyDashboard('NEW_APPOINTMENT', {
+      cliente: estado.nome,
+      servico: service.nome,
+      data: slot.date,
+      hora: slot.start,
+      profissional: slot.professionalName
+    });
+
+
+    this.atualizarMetrica('fluxos_concluidos');
+    const confirmedMsg = this._getMsg('flow_control.booking_confirmed', '✅ Agendamento confirmado com sucesso!\n\nServiço: {servico}\nProfissional: {profissional}\nData: {data}\nHora: {hora}');
+    this._clearBookingState(estado);
+    estado.fluxo_atual = null;
+    estado.etapa = 'pos_agendamento';
+
+    return this._send(client, msg.from, this._render(confirmedMsg, {
+      ...this._getBaseVars(estado),
+      servico: service.nome,
+      profissional: slot.professionalName,
+      data: this._formatDateLabel(slot.date),
+      hora: slot.start
+    }));
+  }
+
+  _getMenuSummary() {
+    return (this.configs.menu?.principal || [])
+      .map(i => `- Digite ${i.id} para: ${i.titulo}`)
+      .join('\n');
+  }
+
+  // 🧠 CONSTRUTOR DE PROMPT EM 3 CAMADAS
+  _buildFullPrompt(vars) {
+    const aiConfig = this.configs.ai || {};
+    const businessPrompt = aiConfig.business_prompt || aiConfig.system_prompt || '';
+    const menuSummary = this._getMenuSummary();
+
+    const contextBlock = `CONTEXTO ATUAL DA CONVERSA:
+- Você é o ${vars.bot_nome}, assistente da ${vars.empresa}.
+- Está conversando com: ${vars.nome}.
+- Instruções Específicas: ${vars.REGRAS}
+
+ESTRUTURA DE NAVEGAÇÃO ATUAL (Dashboard):
+${menuSummary || 'Nenhum menu configurado.'}`;
+
+    return { businessPrompt: this._render(businessPrompt, vars), contextBlock };
+  }
+
+  // 🧠 MÉTODO REUTILIZÁVEL PARA CHAMAR A IA
+  async _tryAI(texto, estado, vars, extraContext = '') {
+    const aiConfig = this.configs.ai;
+    if (!aiConfig?.enabled) return null;
+
+    let { businessPrompt, contextBlock } = this._buildFullPrompt(vars);
+    
+    if (extraContext) {
+      contextBlock += `\n\n[INSTRUÇÃO PRIORITÁRIA DE CONTEXTO PARA ESTA MENSAGEM]:\n${extraContext}`;
+    }
+
+    const aiResponse = await aiService.askAI({
+      message: texto,
+      history: estado.historico,
+      businessPrompt,
+      contextBlock,
+      config: aiConfig,
+      providerConfig: aiConfig.provider_config || {}
+    });
+
+    if (aiResponse) {
+      this.registrarHistorico(estado._userId || 'unknown', 'bot', aiResponse);
+      this.atualizarMetrica('ia_requests');
+      return aiResponse;
+    }
+    return null;
+  }
+
+  // 🧠 Verifica se a IA está em modo ativo
+  _isAIModeActive() {
+    const aiConfig = this.configs.ai;
+    if (!aiConfig?.enabled) return false;
+    // Modo ativo: mode === 'active' OU (fallback_only é explicitamente false)
+    if (aiConfig.mode === 'active') return true;
+    if (aiConfig.fallback_only === false) return true;
+    return false;
+  }
+
+  _responderConversacional(texto, estado) {
+    if (estado.etapa === 'inicio' || estado.etapa === 'coletar_nome') return null;
+    
+    const t = this._normalizar(texto);
+    const vars = this._getBaseVars(estado);
+    
+    // Regex rigorosa: só dispara se encontrar a palavra inteira (\b)
+    const intentMeta = this.conversacional.meta.some(p => {
+      const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
+      return regex.test(t);
+    });
+
+    // 🔥 FLOW GUARD: Se estiver em um fluxo, ignoramos outras interrupções conversacionais
+    // EXCETO se a mensagem for EXATAMENTE um gatilho de identidade (ex: "quem é você?")
+    const numPalavrasOriginais = t.split(/\s+/).length;
+    if (estado.fluxo_atual || estado.aguardando_validacao) {
+       if (!intentMeta || numPalavrasOriginais > 3) return null;
+    }
+    const nome = vars.nome;
+    const numPalavras = t.split(/\s+/).length;
+    const isCurta = numPalavras <= 4;
+
+    if (isCurta && this.conversacional.saudacoes.some(p => {
+      const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
+      return regex.test(t);
+    })) {
+      const resps = this._getMsg('conversational.saudacao_respostas', [`${vars.saudacao}, *${nome}*! 😊 Como posso te ajudar?`, `Oie, *${nome}*! 🤗 Em que posso ser útil?`, `${vars.saudacao}! 💙 Estou aqui pra te atender. O que precisa?`]);
+      const respsArr = Array.isArray(resps) ? resps : [resps];
+      return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
+    }
+
+    if (this._matchDespedida(texto)) {
+      const nomeSalvo = estado.nome;
+      this._resetState(estado, 'menu', true); // 🔥 Preserva contato ao despedir
+      estado.nome = nomeSalvo;
+      const resps = this._getMsg('conversational.despedida_respostas', [`Até mais, *${nome}*! 👋 Foi um prazer! Volte sempre que precisar.`, `Tchau, *${nome}*! 😊 A ${vars.empresa} agradece sua visita. Até logo!`, `Até a próxima, *${nome}*! 🤗 Estamos aqui quando você voltar!`]);
+      const respsArr = Array.isArray(resps) ? resps : [resps];
+      return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
+    }
+
+    if (isCurta && this.conversacional.agradecimentos.some(p => {
+      const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
+      return regex.test(t);
+    })) {
+      const resps = this._getMsg('conversational.agradecimento_respostas', [`Imagina, *${nome}*! 😊 Estou aqui pra isso! Precisa de mais alguma coisa?`, `Por nada! 🤗 Foi um prazer ajudar. Em que mais posso ser útil?`, `Que bom que pude ajudar, *${nome}*! 💙 Qualquer dúvida, é só chamar!`]);
+      const respsArr = Array.isArray(resps) ? resps : [resps];
+      return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
+    }
+
+    if (isCurta && this.conversacional.confirmacoes.some(p => {
+      const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
+      return regex.test(t);
+    })) {
+      const resp = this._getMsg('conversational.confirmacao_respostas', `Beleza, *${nome}*! ✅ Seguimos em frente. Em que posso ajudar agora?`);
+      return this._render(Array.isArray(resp) ? resp[0] : resp, vars);
+    }
+
+    if (isCurta && this.conversacional.atencao.some(p => t.includes(p))) {
+      const resp = this._getMsg('conversational.atencao_respostas', `Oie, *${nome}*! 👋 Estou aqui sim! Em que posso te ajudar? 😊`);
+      return this._render(Array.isArray(resp) ? resp[0] : resp, vars);
+    }
+
+    if (intentMeta) {
+      const resps = this._getMsg('conversational.quem_sou_eu', [
+        `Isso mesmo, *${vars.nome}*! 🤖 Sou o *${vars.bot_nome}*, o assistente virtual inteligente da *${vars.empresa}*.`,
+        `Eu sou um robô! 🤖 Ou melhor, o *${vars.bot_nome}*, a IA da *${vars.empresa}* treinada para te ajudar da forma mais rápida possível.`,
+        `Sou o *${vars.bot_nome}*, a inteligência artificial da *${vars.empresa}*! 🤖 Estou aqui para tornar seu atendimento 24h por dia.`
+      ]);
+      const respsArr = Array.isArray(resps) ? resps : [resps];
+      let msg = this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
+      
+      // Se estiver em um fluxo, lembramos o usuário do que estávamos fazendo
+      if (estado.fluxo_atual || estado.aguardando_validacao) {
+        msg += `\n\nMas vamos focar no seu atendimento? 😉`;
+      } else {
+        msg += `\n\nPosso te ajudar com serviços, orçamentos, dúvidas ou contratações. O que prefere?`;
+      }
+      return msg;
+    }
+
+    return null;
+  }
+
+  atualizarMetrica(chave, valor = 1) {
+    if (this.metricas[chave] !== undefined) {
+      if (typeof this.metricas[chave] === 'number') this.metricas[chave] += valor;
+      else if (Array.isArray(this.metricas[chave]) && typeof valor === 'string' && !this.metricas[chave].includes(valor)) {
+        this.metricas[chave].push(valor);
+      }
+    }
+    
+    // Atualiza o DB assincronamente (fogo e esquecimento)
+    const partialMetric = { [chave]: valor };
+    db.updateMetrics(partialMetric).catch(() => {});
+  }
+
+  // Método removido: as métricas agora são atualizadas em tempo real via db.updateMetrics no atualizarMetrica
+  async salvarMetricas() {
+      // Opcional: mantido vazio para compatibilidade com chamadas antigas
+  }
+
+  async salvarLead(dados) {
+    // Agora o DatabaseService cuida da identificação única via telefone
+    await db.saveLead(dados);
+    
+    // Notifica o Dashboard (Som de PING)
+    this._notifyDashboard('NEW_LEAD', { 
+        nome: dados.nome, 
+        telefone: dados.telefone,
+        tipo_fluxo: dados.tipo_fluxo
+    });
+  }
+
+  encontrarIntencao(texto) {
+    const norm = this._normalizar(texto);
+    const numPalavras = norm.split(/\s+/).length;
+
+    for (const [nome, cfg] of Object.entries(this.configs.intents || {})) {
+      if (!cfg.ativo) continue;
+
+      // Smart Intent Guard: Se a ação for apenas mostrar o menu (como saudações),
+      // só disparar se a mensagem for curta. Mensagens longas com saudações no início
+      // (ex: "Oi, eu queria saber...") devem passar para a IA.
+      if (cfg.acao === 'mostrar_menu' && numPalavras > 3) continue;
+
+      // Busca rigorosa: o gatilho deve ser uma palavra isolada (limites \b)
+      const matcheou = (cfg.gatilhos || []).some(g => {
+        const gn = this._normalizar(g);
+        const regex = new RegExp(`\\b${gn}\\b`, 'i');
+        return regex.test(norm);
+      });
+      if (matcheou) return { ...cfg, nome };
+    }
+    return null;
+  }
+
+  // 🔥 CORREÇÃO: Lógica de Fluxo Inteligente (Evita Off-by-one e Perda de Dados)
+  async processarFluxo(client, msg, estado, texto, tipoFluxo, isStartup = false) {
+    const flowConfig = tipoFluxo === 'orcamento' ? this.configs.flows?.budget : 
+                       tipoFluxo === 'especialista' ? this.configs.flows?.specialist :
+                       tipoFluxo === 'ativacao' ? this.configs.flows?.activation :
+                       this.configs.flows?.hiring?.[estado.servico_selecionado];
+    if (!flowConfig?.passos) return;
+    const vars = this._getBaseVars(estado);
+
+    // 0. SE FOR STARTUP (Início do fluxo via Menu ou Intenção)
+    if (isStartup) {
+       estado.passo_atual = 0;
+       estado.aguardando_validacao = null;
+       
+       // 🔥 LIMPEZA: Remove dados de demanda de orçamentos anteriores para evitar "sujeira"
+       const contato = { telefone: estado.contexto.telefone, email: estado.contexto.email };
+       estado.contexto = contato; // Reinicia contexto preservando apenas contato
+       
+       const passo = flowConfig.passos[0];
+       return this._send(client, msg.from, this._render(passo.pergunta, vars));
+    }
+
+    // 1. SMART PRE-FILL (Confirmação inicial de dados conhecidos)
+    if (estado.passo_atual === 0 && !estado.aguardando_validacao && !estado.contato_confirmado && (estado.contexto.telefone || estado.contexto.email)) {
+      // 🔥 CAPTURA IMEDIATA: Salva a resposta do passo 0 antes da confirmação
+      const passoAtual = flowConfig.passos[0];
+      estado.contexto[passoAtual.key] = texto; 
+      estado.passo_atual = 1;
+      
+      const dados = [];
+      if (estado.contexto.telefone) dados.push(`📱 ${this._formatarTelefone(estado.contexto.telefone)}`);
+      if (estado.contexto.email) dados.push(`📧 ${estado.contexto.email}`);
+
+      const templateConfirm = this._getMsg('flow_control.confirmacao_dados', `Perfeito, {nome}! 😊\n\nVi que já tenho seus dados:\n{dados}\n\nEstão corretos? (S/N)\n→ Digite *N* para alterar ou *S* para prosseguir com o pedido.`);
+      const mensagem = this._render(templateConfirm, { ...vars, dados: dados.join('\n') });
+
+      estado.aguardando_validacao = 'confirmacao_dados';
+      return this._send(client, msg.from, mensagem);
+    }
+
+    // 🔥 VALIDAÇÃO DA CONFIRMAÇÃO INICIAL
+    if (estado.aguardando_validacao === 'confirmacao_dados') {
+      const confSim = ['s', 'sim', 'ok', 'certo', 'correto', 'yes'].includes(texto.toLowerCase().trim());
+      const confNao = ['n', 'nao', 'não', 'alterar', 'mudar', 'novo'].includes(texto.toLowerCase().trim());
+
+      if (confSim) {
+        estado.contato_confirmado = true;
+        estado.aguardando_validacao = null;
+        
+        // 🔥 CONTINUIDADE: Se já capturamos o passo 0, pede o próximo passo ou finaliza
+        if (estado.passo_atual >= flowConfig.passos.length) {
+          return this.finalizarFluxo(client, msg, estado, tipoFluxo);
+        }
+        const proximo = flowConfig.passos[estado.passo_atual];
+        return this._send(client, msg.from, this._render(proximo.pergunta, vars));
+      }
+      if (confNao) {
+        estado.contato_confirmado = false;
+        estado.aguardando_validacao = 'telefone'; // Vai direto para correção de telefone
+        estado.contexto.telefone = null;
+        estado.contexto.email = null;
+        return this._send(client, msg.from, flowConfig.validacao_contato?.telefone?.pergunta || 'Entendido! 👍 Me envie seu *WhatsApp* correto com DDD:');
+      }
+      estado.aguardando_validacao = null;
+    }
+
+
+    // 🔥 VALIDAÇÃO DE TELEFONE
+    if (estado.aguardando_validacao === 'telefone') {
+      const conf = ['s', 'sim', 'ok', 'certo', 'correto', 'está correto', 'ta correto', 'y', 'yes'].includes(texto.toLowerCase().trim());
+      if (conf && estado.contexto.telefone) {
+        // 🔥 CORREÇÃO Etapa 2: Se contato já foi confirmado via Smart Pre-fill e email existe, finaliza direto
+        if (estado.contato_confirmado && estado.contexto.email) {
+          estado.aguardando_validacao = null;
+          return this.finalizarFluxo(client, msg, estado, tipoFluxo);
+        }
+        estado.aguardando_validacao = 'email';
+        const txt = estado.contexto.email ? `Perfeito! 👍\n\nJá tenho seu e-mail: *${estado.contexto.email}*\nEstá correto? (S/N)` : 'Perfeito 👍\n\nAgora me passe seu *e-mail*:';
+        return this._send(client, msg.from, txt);
+      }
+      if (!this._validarTelefone(texto)) {
+        estado.contador_fallback = (estado.contador_fallback || 0) + 1;
+        if (estado.contador_fallback >= 2) {
+          const aiContext = `O cliente está com dificuldade para enviar o telefone com DDD ou fugiu do assunto no fluxo de orçamento/captação. Mensagem recebida: '${texto}'. Explique gentilmente de forma curta que você precisa que ele envie o telefone no formato com DDD (ex: 11 99999-9999) para prosseguir com o que ele solicitou, ou responda a dúvida amigavelmente e o guie de volta à etapa do telefone.`;
+          const aiResp = await this._tryAI(texto, estado, vars, aiContext);
+          if (aiResp) return this._send(client, msg.from, aiResp);
+        }
+        return this._send(client, msg.from, flowConfig.validacao_contato?.telefone?.mensagem_erro || 'Número inválido 😅 Envie com DDD.');
+      }
+      estado.contador_fallback = 0;
+      estado.contexto.telefone = this._extrairNumero(texto);
+      estado.aguardando_validacao = 'email';
+      const txt = estado.contexto.email ? `Perfeito 👍\n\nJá tenho seu e-mail: *${estado.contexto.email}*\nEstá correto? (S/N)` : flowConfig.validacao_contato?.email?.pergunta || 'Me passe seu e-mail:';
+      return this._send(client, msg.from, txt);
+    }
+
+    // 🔥 VALIDAÇÃO DE EMAIL
+    if (estado.aguardando_validacao === 'email') {
+      const conf = ['s', 'sim', 'ok', 'certo', 'correto', 'está correto', 'ta correto', 'y', 'yes'].includes(texto.toLowerCase().trim());
+      if (conf && estado.contexto.email) return this.finalizarFluxo(client, msg, estado, tipoFluxo);
+      if (!this._validarEmail(texto)) {
+        estado.contador_fallback = (estado.contador_fallback || 0) + 1;
+        if (estado.contador_fallback >= 2) {
+          const aiContext = `O cliente informou um e-mail inválido ou fugiu do assunto. Mensagem: '${texto}'. Responda sua possível dúvida e explique gentilmente que você precisa de um endereço de e-mail válido (ex: contato@email.com) para finalizar a solicitação.`;
+          const aiResp = await this._tryAI(texto, estado, vars, aiContext);
+          if (aiResp) return this._send(client, msg.from, aiResp);
+        }
+        return this._send(client, msg.from, flowConfig.validacao_contato?.email?.mensagem_erro || 'E-mail inválido 😅 Tente novamente.');
+      }
+      estado.contador_fallback = 0;
+      estado.contexto.email = texto;
+      return this.finalizarFluxo(client, msg, estado, tipoFluxo);
+    }
+
+    // 🔥 PASSOS NORMAIS DO FLUXO (SALVA RESPOSTA E PEDE PRÓXIMA)
+    if (estado.passo_atual < flowConfig.passos.length) {
+       const passoAtual = flowConfig.passos[estado.passo_atual];
+       estado.contexto[passoAtual.key] = texto; // Salva a resposta do passo atual
+       estado.passo_atual++;
+       this.atualizarMetrica('respostas_corretas');
+
+       // 🧠 IA BRIDGE (Otimização para Conversão)
+       // Se for o fluxo de orçamento e o cliente acabou de falar a dor (passo 1 concluído)
+       if (tipoFluxo === 'orcamento' && estado.passo_atual === 1) {
+          const proximoPasso = flowConfig.passos[estado.passo_atual];
+          const aiContext = `O cliente descreveu o que incomoda ele no WhatsApp: "${texto}". 
+          Responda de forma extremamente empática, curta e humana. 
+          Valide o problema dele e, sem quebras, emende com a pergunta: "${proximoPasso.pergunta}".`;
+          
+          const aiResp = await this._tryAI(texto, estado, vars, aiContext);
+          if (aiResp) return this._send(client, msg.from, aiResp);
+       }
+    }
+
+    // Verifica se completou os passos após o incremento
+    if (estado.passo_atual >= flowConfig.passos.length) {
+      // Se já confirmou no início, finaliza agora!
+      if (estado.contato_confirmado && estado.contexto.telefone && estado.contexto.email) {
+        return this.finalizarFluxo(client, msg, estado, tipoFluxo);
+      }
+      
+      estado.aguardando_validacao = 'telefone';
+      const txt = estado.contexto.telefone ? `Quase lá! 🚀\n\nJá tenho seu telefone: *${this._formatarTelefone(estado.contexto.telefone)}*\nEstá correto? (S/N)\nOu digite um novo.` : flowConfig.validacao_contato?.telefone?.pergunta || 'Me envie seu WhatsApp com DDD:';
+      return this._send(client, msg.from, txt);
+    }
+
+    const proximoPasso = flowConfig.passos[estado.passo_atual];
+    return this._send(client, msg.from, this._render(proximoPasso.pergunta, vars));
+  }
+
+  async finalizarFluxo(client, msg, estado, tipoFluxo) {
+    const protocolo = this._gerarProtocolo();
+    
+    // Mapeador de chaves técnicas para labels amigáveis no Dashboard
+    const labelMap = {
+      'tipo_servico': 'Serviço Solicitado',
+      'dor': 'Principal Dor/Problema',
+      'resultado': 'Expectativa de Resultado',
+      'detalhes_projeto': 'Detalhes da Demanda',
+      'contato': 'WhatsApp de Contato'
+    };
+
+    const detalhesMapeados = {};
+    Object.entries(estado.contexto).forEach(([key, val]) => {
+      if (['telefone', 'email'].includes(key)) return;
+      const label = labelMap[key] || key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
+      detalhesMapeados[label] = val;
+    });
+
+    await this.salvarLead({
+      nome: estado.nome,
+      telefone: estado.contexto.telefone,
+      email: estado.contexto.email,
+      tipo_fluxo: tipoFluxo,
+      protocolo,
+      ...detalhesMapeados,
+      historico_resumo: estado.historico.slice(-5).map(h => `${h.autor}: ${h.mensagem}`)
+    });
+    this.atualizarMetrica('fluxos_concluidos');
+    this.atualizarMetrica('respostas_corretas');
+
+    // 🔥 Preserva contato ao finalizar fluxo (para próximo orçamento)
+    // 🔥 Preserva contato ao finalizar fluxo e mantém confirmado para fluxos sequenciais
+    estado.fluxo_atual = null; estado.etapa = `pos_${tipoFluxo}`; estado.aguardando_validacao = null; estado.passo_atual = 0; estado.servico_selecionado = null; estado.protocolo_atual = protocolo; 
+    estado.contato_confirmado = (estado.contexto.telefone && estado.contexto.email) ? true : false;
+
+    // 🚀 LÓGICA ESPECIAL: ATIVAÇÃO DE LICENÇA
+    if (tipoFluxo === 'ativacao') {
+      const hwid = estado.contexto.hwid;
+      const chave = estado.contexto.chave_ativacao;
+      const vouchersPath = '/app/keygen/vouchers.json';
+      
+      try {
+        const vouchers = await fs.readJson(vouchersPath);
+        const voucher = vouchers[chave];
+
+        if (voucher && !voucher.usada) {
+          const dias = voucher.dias || 365;
+          const clientName = estado.nome || 'cliente';
+          const generatorPath = '/app/keygen/generate.js';
+          
+          return new Promise((resolve) => {
+            exec(`node ${generatorPath} ${hwid} ${dias} ${clientName}`, async (error, stdout, stderr) => {
+              if (error) {
+                console.error('Erro ao gerar licença:', error, stderr);
+                const msgErro = this._getMsg('system.licenca_erro_geral', '❌ *Erro interno:* Ocorreu um problema ao gerar sua licença. Por favor, tente novamente em instantes ou fale com o suporte.');
+                await this._send(client, msg.from, this._render(msgErro, vars));
+                return resolve();
+              }
+
+              // Marcar chave como usada
+              voucher.usada = true;
+              voucher.hwid = hwid;
+              voucher.data_uso = new Date().toISOString();
+              await fs.writeJson(vouchersPath, vouchers, { spaces: 2 });
+
+              // Enviar Arquivo
+              const licensePath = '/app/license.jwt';
+              if (fs.existsSync(licensePath)) {
+                // 1. Enviar mensagem de sucesso primeiro
+                const textoSucesso = `✅ *Licença Ativada com Sucesso!* 🚀\n\nOlá, *${estado.nome || 'cliente'}*!\nAqui está o seu arquivo de licença para *${dias} dias*.\n\n📂 *Instruções:* Salve este arquivo na pasta *bot* do seu programa.\n\nObrigado pela confiança! 💙`;
+                await this._send(client, msg.from, textoSucesso);
+
+                // 2. Enviar arquivo com nome e tipo forçados para evitar ".txt"
+                const fileData = fs.readFileSync(licensePath).toString('base64');
+                const media = new MessageMedia('application/octet-stream', fileData, 'license.jwt');
+                await client.sendMessage(msg.from, media);
+              } else {
+                const msgFalta = this._getMsg('system.licenca_erro_arquivo', '⚠️ A licença foi gerada mas o arquivo não foi localizado. Por favor, contate o suporte.');
+                await this._send(client, msg.from, this._render(msgFalta, vars));
+              }
+              
+              estado.fluxo_atual = null; estado.etapa = 'menu';
+              resolve();
+            });
+          });
+        } else {
+          const erroMsg = !voucher ? '❌ *Chave Inválida:* O código informado não existe em nossa base.' : '⚠️ *Chave em Uso:* Este código de ativação já foi utilizado anteriormente.';
+          return this._send(client, msg.from, `${erroMsg}\n\nPor favor, verifique os dados e tente novamente.`);
+        }
+      } catch (err) {
+        console.error('Erro no fluxo de ativação:', err);
+        return this._send(client, msg.from, '❌ Falha ao processar ativação. Tente mais tarde.');
+      }
+    }
+
+    const msgsFim = this.configs.messages?.fim_fluxo || [`✅ *Solicitação recebida!* 🎉\n\nObrigado, *{nome}*!\n📋 Protocolo: {protocolo}\n⏱️ Retorno: {tempo_resposta}\n📧 Faremos contato pelo email: *{email}*\n\n💡 Digite "menu" para explorar outras opções! 😊`];
+    const varsFim = { ...this._getBaseVars(estado), protocolo, email: estado.contexto.email || '', telefone: this._formatarTelefone(estado.contexto.telefone || '') };
+    return this._send(client, msg.from, this._render(msgsFim[Math.floor(Math.random() * msgsFim.length)], varsFim));
+  }
+
+  // ================================================
+  // FEEDBACK LOOP — identifica intent mais próxima
+  // ================================================
+  _guessIntent(texto) {
+    const lower = texto.toLowerCase();
+    const intents = this.configs.intents || {};
+    let bestMatch = null;
+    let bestScore = 0;
+
+    for (const [name, intent] of Object.entries(intents)) {
+      if (!intent?.gatilhos || !Array.isArray(intent.gatilhos)) continue;
+      const score = intent.gatilhos.filter(g => lower.includes(g)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = name;
+      }
+    }
+    return bestMatch; // null se nenhuma bateu nem parcialmente
+  }
+
+  // FEEDBACK LOOP — centraliza o registro de mensagens não compreendidas
+  _logFallback(msg, estado) {
+    db.saveFallbackLog({
+      phone_id:    estado.id || msg.from,
+      nome:        estado.nome || null,
+      message:     msg.body,
+      intent_guess: this._guessIntent(msg.body),
+      nivel:       estado.contador_fallback || 1,
+      context: {
+        etapa:             estado.etapa,
+        fluxo_atual:       estado.fluxo_atual || null,
+        ultima_intencao:   estado.ultima_intencao || null,
+        historico_resumido: (estado.historico || []).slice(-3)
+      }
+    }); // fire-and-forget
+  }
+
+  async handleFallback(client, msg, estado) {
+    const nome = estado.nome || 'amigo(a)';
+    const entradas = ['menu', 'voltar', '1', '2', '3', '4', '5', '6', 'sim', 'não', 'ok', 'beleza', 'entendi'];
+    if (entradas.some(e => msg.body.toLowerCase().includes(e))) estado.contador_fallback = 0;
+    estado.contador_fallback = (estado.contador_fallback || 0) + 1;
+    this.atualizarMetrica('fallbacks_acionados');
+    const termo = msg.body.trim().substring(0, 30);
+    if (termo.length > 3) this.atualizarMetrica('intencoes_nao_mapeadas', termo);
+
+    this._logFallback(msg, estado);
+
+    const fallbacks = this._getMsg('fallbacks', {
+      nivel1: "🤔 Hum... não entendi muito bem, *{nome}* 😅\n\nPosso te ajudar com:\n{menu}\n💡 *Dica:* Digite o número ou descreva o que precisa! 😉",
+      nivel2: "🤔 Parece que estou com dificuldade, *{nome}* 😅\n\nVamos tentar de outro jeito?\n1️⃣ Voltar ao menu\n2️⃣ Ver nossos canais\n3️⃣ Falar com um humano"
+    });
+    const menuTexto = (this.configs.menu?.principal || []).map(i => `${i.id}️⃣ ${i.titulo}`).join('\n');
+    const template = estado.contador_fallback >= 2 ? fallbacks.nivel2 : fallbacks.nivel1;
+    const resposta = this._render(template, { ...vars, menu: menuTexto });
+    return this._send(client, msg.from, resposta);
+  }
+
+  async process(msg, client) {
+    if (msg.fromMe || !msg.body || msg.from.endsWith('@g.us')) return;
+
+    if (!this.filas_processamento) this.filas_processamento = {};
+    const userId = msg.from;
+
+    if (!this.filas_processamento[userId]) {
+      this.filas_processamento[userId] = Promise.resolve();
+    }
+
+    // Encapsula o processamento na fila para garantir linearidade e impedir multithread bug
+    const task = async () => {
+      try {
+        await this._processInternal(msg, client);
+        await this.salvarEstado(userId);
+      } catch (e) {
+        console.error(`❌ Erro no processamento sequencial para ${userId}:`, e);
+      }
+    };
+
+    this.filas_processamento[userId] = this.filas_processamento[userId].then(task);
+  }
+
+  async _processInternal(msg, client) {
+    // 🔥 RECARREGAMENTO DINÂMICO DE CONFIGURAÇÕES (a cada 5 minutos)
+    const agora = Date.now();
+    if (!this.ultimorecarregamento || agora - this.ultimorecarregamento > 5 * 60 * 1000) {
+      try {
+        const novasConfigs = await this.loader.loadAll();
+        if (novasConfigs && Object.keys(novasConfigs).length > 0) {
+          this.configs = novasConfigs;
+          this.availabilityService.updateConfigs(novasConfigs);
+          this.bookingService.updateConfigs(novasConfigs);
+          this.ultimorecarregamento = agora;
+          console.log(`♻️ Configurações recarregadas automaticamente para: ${msg.from}`);
+        }
+      } catch (e) {
+        console.warn('⚠️ Falha ao recarregar configurações dinâmicas:', e.message);
+      }
+    }
+
+    const texto = msg.body.trim();
+    const estado = await this.carregarEstado(msg.from);
+    estado._userId = msg.from; // Armazena userId para uso interno (ex: _tryAI)
+    const vars = this._getBaseVars(estado);
+
+    this.registrarHistorico(msg.from, 'cliente', texto);
+    this.atualizarMetrica('total_mensagens');
+    if (++this.contadorMetricas >= 10) { this.salvarMetricas(); this.contadorMetricas = 0; }
+
+    // 🔄 DETECTOR DE REPETIÇÃO: Se o bot estiver prestes a enviar a mesma resposta 
+    // automática que enviou anteriormente, força a passagem para a IA para quebrar o loop.
+    const preverRespostaRepetida = async (textoResposta) => {
+      if (estado.ultima_resposta === textoResposta && texto.length > 5) {
+        console.log(`[Anti-Loop] Resposta repetida detectada para ${msg.from}. Forçando IA.`);
+        const instrucaoLoop = "O usuário está repetindo uma mensagem ou o sistema identificou um loop de resposta automática. Ignore qualquer gatilho de menu agora e responda de forma muito humana, amigável e direta, tentando entender o que ele realmente precisa sem usar o menu de opções desta vez.";
+        const aiResp = await this._tryAI(texto, estado, vars, instrucaoLoop);
+        if (aiResp) {
+          await this._send(client, msg.from, aiResp);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const textoLower = texto.toLowerCase();
+    const num = this._extrairNumero(texto);
+
+    // 0. CONVERSACIONAL (Ignorado se em fluxo ativo, exceto saída/cancelar)
+    const respConv = this._responderConversacional(texto, estado);
+    if (respConv) {
+      if (await preverRespostaRepetida(respConv)) return;
+      this.atualizarMetrica('respostas_corretas');
+      estado.contador_fallback = 0;
+      return this._send(client, msg.from, respConv);
+    }
+
+    // 1. COMANDOS GLOBAIS (Sempre prioridade)
+    if (['menu', 'voltar', 'principal', 'início', 'inicio'].includes(textoLower)) {
+      // 🔥 Preserva contato ao voltar ao menu
+      this._resetState(estado, 'menu', true);
+      this.atualizarMetrica('comandos_globais');
+      this.atualizarMetrica('respostas_corretas');
+      return this._enviarMenu(client, msg.from, estado);
+    }
+    if (['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar'].includes(textoLower)) {
+      this._resetState(estado, 'menu', true);
+      this.atualizarMetrica('comandos_globais');
+      this.atualizarMetrica('respostas_corretas');
+      return this._send(client, msg.from, `Cancelado 👍\n\nDigite "menu" para voltar às opções.`);
+    }
+
+    // 1.5 INTERCEPTAÇÃO DE PALAVRAS SENSÍVEIS (IA GUARD)
+    const emOnboarding = estado.etapa === 'inicio' || estado.etapa === 'coletar_nome';
+    if (!emOnboarding) {
+      const kwHuman = ['falar com alguém', 'falar com alguem', 'atendente', 'humano', 'reclamação', 'reclamar', 'não quero mais', 'nao quero mais'];
+      const kwDuvidas = ['preço', 'preços', 'precificação', 'orçamento', 'custa', 'custam', 'custará', 'custos', 'encomendar', 'comprar', 'compras', 'precificar', 'quanto fica', 'onde fica', 'parcelar', 'parcelam', 'parcelamento', 'prazo'];
+      
+      const isHumanReq = kwHuman.some(k => textoLower.includes(k));
+      const isDuvida = kwDuvidas.some(k => textoLower.includes(k));
+      const isNumeroSimples = /^\d+$/.test(texto.trim());
+
+      if ((isHumanReq || isDuvida) && !isNumeroSimples) {
+        let instrucaoExtra = '';
+        if (isHumanReq) {
+          instrucaoExtra = 'O cliente expressou insatisfação, desejo de falar com humano ou registrar uma queixa. Acalme o cliente de forma muito empática e instrua-o a simplesmente DIGITALIZAR "6" (Opção 6 do Menu), informando que todas as solicitações ou reclamações devem ser feitas nessa opção para gerar um ticket que o especialista humano da empresa atenderá de forma ágil.';
+          
+          // Notifica o Dashboard (Som de SINO - Alerta Humano)
+          this._notifyDashboard('HUMAN_REQUEST', {
+            nome: estado.nome,
+            telefone: msg.from,
+            motivo: 'Palavras-chave detectadas'
+          });
+        } else if (isDuvida) {
+          instrucaoExtra = 'O cliente tem dúvidas sobre preços, orçamento ou prazos. NÃO FAÇA PREVISÕES NEM INVENTE FORMULÁRIOS. Explique educadamente que estes detalhes específicos são repassados de forma personalizada. Instrua-o a digitar "1" para orçamento ou "6" para suporte humano conforme o menu oficial.';
+        }
+    
+        // Inteligência Pós-Contato (Opção 5)
+        if (estado.ultima_acao === 'mostrou_contato') {
+          instrucaoExtra = "O usuário acabou de ver nossos canais de contato/endereço. Agora ele enviou uma mensagem que não foi compreendida. Verifique se ele está se despedindo, agradecendo ou se tem uma dúvida final. Se ele parecer satisfeito, despeça-se de forma cordial e suave. Se ele tiver outra dúvida, ajude-o ou encaminhe-o ao menu.";
+          estado.ultima_acao = null; // Reseta após usar o contexto
+        }
+
+        const aiResp = await this._tryAI(msg.body, estado, vars, instrucaoExtra);
+        if (aiResp) {
+          estado.contador_fallback = 0;
+          return this._send(client, msg.from, aiResp);
+        }
+      }
+    }
+
+    // 2. INÍCIO
+    if (estado.etapa === 'inicio') {
+      estado.etapa = 'coletar_nome';
+      const template = Array.isArray(this.configs.messages?.greetings?.boas_vindas) 
+        ? this.configs.messages.greetings.boas_vindas[Math.floor(Math.random() * this.configs.messages.greetings.boas_vindas.length)] 
+        : this.configs.messages?.greetings?.boas_vindas;
+      
+      return this._send(client, msg.from, this._render(template, vars));
+    }
+
+    // 3. COLETAR NOME
+    if (estado.etapa === 'coletar_nome') {
+      let nomeEncontrado = texto.trim();
+      
+      const prefixes = [
+        /eu sou\s+(o\s+|a\s+)?/i,
+        /meu nome [é|e]\s+/i,
+        /me chamo\s+/i,
+        /pode me chamar de\s+/i,
+        /sou\s+(o\s+|a\s+)?/i,
+        /aqui [é|e]\s+(o\s+|a\s+)?/i,
+        /o meu nome [é|e]\s+/i
+      ];
+
+      for (const prefix of prefixes) {
+        if (prefix.test(nomeEncontrado)) {
+          nomeEncontrado = nomeEncontrado.replace(prefix, '').trim();
+          break;
+        }
+      }
+
+      const clean = nomeEncontrado.split(' ')[0].replace(/[^a-zA-ZÀ-ÿ\s]/g, '').trim();
+      const normalizado = this._normalizar(clean);
+
+      if (this._nomesInvalidos.has(normalizado) || clean.length < 2 || /^\d+$/.test(clean)) {
+        const msgNome = this._getMsg('greetings.pedido_nome', `😊 Antes de prosseguirmos! Como posso te chamar?`);
+        return this._send(client, msg.from, this._render(msgNome, vars));
+      }
+      estado.nome = clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+      estado.etapa = 'menu';
+      return this._enviarMenu(client, msg.from, estado);
+    }
+
+    // 8. INTENÇÕES — declarada antes do bloco pos_ para evitar uso antes de declaração
+    const intencao = this.encontrarIntencao(texto);
+
+    // 4. PÓS-FLUXO
+    if (estado.etapa?.startsWith('pos_')) {
+      if (/^[1-6]$/.test(num)) {
+        estado.etapa = 'menu';
+        return this._enviarMenu(client, msg.from, estado);
+      }
+      if (textoLower.includes('protocolo') && estado.protocolo_atual) {
+        const msgProt = this._getMsg('flow_control.protocolo', `📋 *Seu protocolo:* {protocolo}\nGuarde este número!`);
+        return this._send(client, msg.from, this._render(msgProt, { ...vars, protocolo: estado.protocolo_atual }));
+      }
+      if (intencao?.acao === 'iniciar_orcamento') {
+        // 🔥 Inicia novo orçamento preservando contato
+        estado.fluxo_atual = 'orcamento'; estado.etapa = 'menu';
+        return this.processarFluxo(client, msg, estado, texto, 'orcamento', true);
+      }
+      if (intencao?.acao === 'iniciar_contratacao') {
+        estado.fluxo_atual = 'contratacao'; estado.servico_selecionado = null; estado.passo_atual = 0; estado.etapa = 'menu';
+        const msgContratar = this._getMsg('flow_control.contratacao', 'Perfeito! 🎉\n*Qual serviço você deseja contratar?*\n\nDescreva ou digite o nome.');
+        return this._send(client, msg.from, this._render(msgContratar, vars));
+      }
+      const matchServ = Object.entries(this.configs.services || {}).find(([k, v]) => v.ativo && (v.gatilhos || []).some(g => textoLower.includes(this._normalizar(g))));
+      if (matchServ && !this.conversacional.meta.some(p => textoLower.includes(p))) {
+        estado.fluxo_atual = 'contratacao'; estado.servico_selecionado = matchServ[0];
+        return this.processarFluxo(client, msg, estado, '', 'contratacao', true);
+      }
+
+      // 🧠 IA NO PÓS-FLUXO: Consulta a IA antes de responder genericamente
+      const aiRespPos = await this._tryAI(texto, estado, vars);
+      if (aiRespPos) return this._send(client, msg.from, aiRespPos);
+
+      const msgPos = this._getMsg('greetings.pos_fluxo', '😊 Estou à disposição, *{nome}*! Digite "menu" para ver as opções.');
+      return this._send(client, msg.from, this._render(msgPos, vars));
+    }
+
+    // 5. FLUXOS ATIVOS (Máxima Prioridade se o estado existir)
+    if (estado.fluxo_atual) {
+      // Se o usuário digitar um comando global de saída, permitimos sair do fluxo
+      const isGlobalSair = ['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar', 'menu', 'voltar'].includes(textoLower);
+      if (!isGlobalSair) {
+        if (estado.fluxo_atual === 'agendamento') {
+          return this._processBookingFlow(client, msg, estado, texto);
+        }
+        return this.processarFluxo(client, msg, estado, texto, estado.fluxo_atual);
+      }
+    }
+
+    // 7. SUB-MENU SERVIÇOS
+    if (estado.etapa === 'detalhes_servicos') {
+      const match = Object.entries(this.configs.services || {}).find(([k, v]) => v.ativo && (v.gatilhos || []).some(g => textoLower.includes(this._normalizar(g))));
+      if (match) {
+        estado.etapa = 'menu';
+        return this._send(client, msg.from, `🤖 *${match[1].nome}*\n\n${match[1].descricao || match[1].ideal_para}\n\n💡 Digite "2" para orçamento ou "menu" para voltar.`);
+      }
+      if (['menu', 'voltar'].includes(textoLower)) { estado.etapa = 'menu'; return this._enviarMenu(client, msg.from, estado); }
+    }
+
+    // 8. INTENÇÕES
+    if (intencao) {
+      if (intencao.respostas && intencao.respostas.length > 0) {
+        const vars = this._getBaseVars(estado);
+        const resposta = this._render(intencao.respostas[0], vars);
+        if (await preverRespostaRepetida(resposta)) return;
+      }
+
+      this.atualizarMetrica('respostas_corretas'); estado.contador_fallback = 0;
+      if (intencao.acao === 'mostrar_menu') { 
+        estado.etapa = 'menu'; 
+        return this._enviarMenu(client, msg.from, estado); 
+      }
+      if (intencao.acao === 'iniciar_orcamento') {
+        estado.fluxo_atual = 'orcamento';
+        return this.processarFluxo(client, msg, estado, '', 'orcamento', true);
+      }
+      if (intencao.acao === 'iniciar_especialista') {
+        estado.fluxo_atual = 'especialista';
+        return this.processarFluxo(client, msg, estado, '', 'especialista', true);
+      }
+      if (intencao.acao === 'iniciar_ativacao') {
+        estado.fluxo_atual = 'ativacao';
+        return this.processarFluxo(client, msg, estado, '', 'ativacao', true);
+      }
+      if (intencao.acao === 'iniciar_contratacao') {
+        estado.fluxo_atual = 'contratacao'; estado.servico_selecionado = null; estado.passo_atual = 0;
+        const msgContratar = this._getMsg('flow_control.contratacao', 'Perfeito! 🎉\n*Qual serviço você deseja contratar?*\n\nDescreva ou digite o nome.');
+        return this._send(client, msg.from, this._render(msgContratar, vars));
+      }
+      if (Array.isArray(intencao.respostas)) {
+        return this._send(client, msg.from, this._render(intencao.respostas[Math.floor(Math.random() * intencao.respostas.length)], vars));
+      }
+    }
+
+    // 9. OPÇÕES NUMÉRICAS DINÂMICAS 🚀
+    // Só entra aqui se for um número de 1 a 6 e a mensagem for curta (evita "Quero 1 robo")
+    if (/^[1-6]$/.test(num) && texto.trim().length <= 3) {
+      estado.contador_fallback = 0;
+      this.atualizarMetrica('respostas_corretas');
+
+      // Busca a configuração da opção no menu
+      const itemMenu = (this.configs.menu?.principal || []).find(i => String(i.id) === String(num));
+      const action = itemMenu?.acao;
+      const infoOnlyActions = ['mostrar_como_funciona', 'mostrar_valores', 'mostrar_contato', 'nenhuma', 'exibir_informativo'];
+
+      // Se houver uma resposta configurada no Dashboard (Menu Digital), ela é a PRIORIDADE
+      if (itemMenu?.resposta && num !== '6') {
+        await this._send(client, msg.from, this._render(itemMenu.resposta, vars));
+        
+        // Se a opção for puramente informativa (sem ação de fluxo ou sistemas complexos), encerramos aqui.
+        if (infoOnlyActions.includes(action) && !['horarios', 'humano', 'promocoes'].includes(itemMenu?.node)) {
+          return;
+        }
+      }
+
+      // 🔄 AÇÕES ESPECÍFICAS (FLUXOS E SISTEMA)
+      if (num === '1' || action === 'iniciar_agendamento') {
+        return this._startBookingFlow(client, msg.from, estado);
+      }
+
+      if (action === 'consultar_horarios' || itemMenu?.node === 'horarios') {
+        return this._sendQuickAvailability(client, msg.from);
+      }
+
+      if (action === 'transferir_humano' || itemMenu?.node === 'humano') {
+        const atendimento = this.configs.company?.atendimento || { online: true };
+        const isOnline = atendimento.online !== false;
+        
+        let handoffMsg = isOnline 
+          ? (atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊')
+          : (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕');
+
+        if (isOnline) {
+          this._notifyDashboard('HUMAN_REQUEST', {
+            nome: estado.nome,
+            telefone: msg.from,
+            motivo: 'Menu Barbearia'
+          });
+        }
+        
+        return this._send(client, msg.from, this._render(handoffMsg, vars));
+      }
+
+      if (itemMenu?.node === 'promocoes') {
+        const promoHighlight = this._getMsg('promotions.highlight', itemMenu?.resposta || '🔥 Promoções indisponíveis no momento.');
+        const promoCta = this._getMsg('promotions.cta', '');
+        return this._send(client, msg.from, [promoHighlight, promoCta].filter(Boolean).join('\n\n'));
+      }
+
+      if (num === '1' || action === 'iniciar_orcamento') {
+        estado.fluxo_atual = 'orcamento';
+        // Inicialização manual para garantir sincronia com a resposta do menu
+        estado.passo_atual = 0;
+        estado.aguardando_validacao = null;
+        estado.contexto = { telefone: estado.contexto.telefone, email: estado.contexto.email };
+        
+        // Se já enviou a 'resposta' do menu no bloco acima, ela já contém a pergunta 1.
+        if (itemMenu?.resposta) return;
+        
+        return this.processarFluxo(client, msg, estado, '', 'orcamento', true);
+      }
+      
+      if (num === '4' || itemMenu?.acao === 'iniciar_ativacao') {
+        estado.fluxo_atual = 'ativacao';
+        estado.passo_atual = 0;
+        estado.aguardando_validacao = null;
+        estado.contexto = { telefone: estado.contexto.telefone, email: estado.contexto.email };
+
+        if (itemMenu?.resposta) return;
+        
+        return this.processarFluxo(client, msg, estado, '', 'ativacao', true);
+      }
+
+      if (num === '6' || action === 'solicitar_humanos') {
+        const atendimento = this.configs.company?.atendimento || { online: true };
+        const isOnline = atendimento.online !== false;
+        
+        if (isOnline) {
+          this._notifyDashboard('HUMAN_REQUEST', {
+            nome: estado.nome,
+            telefone: msg.from,
+            motivo: 'Opção 6 do Menu'
+          });
+
+          const msgDisponivel = atendimento.msg_disponivel || `Entendido, ${estado.nome || 'amigo'}! Já avisei meus especialistas humanos. 👨‍💻\n\nEm breve alguém entrará em contato com você por aqui. Fique de olho!\n\n*(Ticket de atendimento gerado com sucesso)*`;
+          return this._send(client, msg.from, this._render(msgDisponivel, vars));
+        } else {
+          const msgIndisponivel = atendimento.msg_indisponivel || `Olá! No momento nossa equipe de atendimento humano está em pausa. ☕\n\nMas não se preocupe, deixe sua mensagem que responderemos assim que voltarmos!`;
+          return this._send(client, msg.from, this._render(msgIndisponivel, vars));
+        }
+      }
+
+      if (num === '5' || action === 'mostrar_contato') {
+        return this.handleContato(client, msg.from);
+      }
+
+      // Fallback para itens não mapeados mas existentes no menu
+      if (itemMenu) {
+        if (action === 'mostrar_contato') return this.handleContato(client, msg.from);
+        return this._send(client, msg.from, `Você escolheu *${itemMenu.titulo}*. Como posso ajudar com isso?`);
+      }
+
+    }
+
+    // 10. IA (MODO FALLBACK OU ATIVO) 🧠
+    // Registramos como um fallback para o Feedback Loop antes de tentar a IA
+    this._logFallback(msg, estado);
+
+    const aiResp = await this._tryAI(texto, estado, vars);
+    if (aiResp) return this._send(client, msg.from, aiResp);
+
+    // 11. FALLBACK TRADICIONAL
+    return this.handleFallback(client, msg, estado);
+  }
+
+  handleServicos(client, chatId) {
+    const servicos = this._getServicesList();
+    const msg = `⚙️ *Nossos Serviços*\n\n${servicos.map(s => `${s.icone || '•'} *${s.nome}* - R$ ${Number(s.valor || 0).toFixed(2)}`).join('\n') || '• Nenhum serviço cadastrado'}\n\n💡 Digite o nome do serviço para detalhes ou "menu" para voltar.`;
+    return this._send(client, chatId, msg);
+  }
+
+  handleLocalizacao(client, chatId) {
+    const emp = this.configs.company?.empresa || {};
+    const msg = `📍 *Nossa Localização*\n\n🏢 ${emp.endereco_completo || 'Consulte-nos'}\n🕒 ${emp.horario_funcionamento || '-'}\n🆘 ${emp.horario_suporte || '-'}\n🗺️ ${emp.maps_link ? `[Google Maps](${emp.maps_link})` : ''}\n\nAtendemos online em todo o Brasil! 🌎`;
+    return this._send(client, chatId, msg);
+  }
+
+  handleContato(client, chatId) {
+    const estado = this.getEstado(chatId);
+    if (estado) estado.ultima_acao = 'mostrou_contato';
+
+    const emp = this.configs.company?.empresa || {};
+    const telRaw = emp.telefone || emp.telefone_atendimento || '';
+    const tel = telRaw ? this._formatarTelefone(telRaw.replace('55', '')) : '-';
+    
+    let msg = `📱 *Nossos Canais*\n\n`;
+    msg += `🌐 Site: ${emp.site || '-'}\n`;
+    msg += `💬 WhatsApp: ${tel}\n`;
+    msg += `📧 Email: ${emp.email || '-'}\n`;
+    msg += `📸 Instagram: ${emp.instagram || '-'}\n`;
+    msg += `💼 LinkedIn: ${emp.linkedin || '-'}\n\n`;
+    
+    msg += `🕒 *Horário de Funcionamento*\n${emp.horario_funcionamento || '-'}\n\n`;
+    msg += `📍 *Endereço*\n${emp.endereco_completo || emp.endereco || '-'}\n\n`;
+    msg += `💳 *Pagamento*\n${(emp.formas_pagamento || []).join(', ') || 'A combinar'}`;
+    
+    return this._send(client, chatId, msg);
+  }
+}
+
+module.exports = MessageHandler;

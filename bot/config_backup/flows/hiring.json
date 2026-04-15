@@ -1,0 +1,46 @@
+{
+  "bot": {
+    "nome": "Contratação de Bot WhatsApp",
+    "passos": [
+      {
+        "key": "detalhes_projeto",
+        "pergunta": "Com certeza! 🤖 O WhataBotz é excelente para isso. Para eu te passar uma proposta ideal, *descreva em poucas palavras como você imagina o bot trabalhando no seu dia a dia.*",
+        "proximo": "contato"
+      }
+    ],
+    "validacao_contato": {
+      "telefone": {
+        "pergunta": "Excelente! Para finalizarmos seu pedido de contratação, me envie seu *WhatsApp com DDD*:",
+        "regex": "^\\d{10,11}$",
+        "mensagem_erro": "Hmm... número inválido 😅 Pode enviar com DDD? Ex: 41999999999"
+      },
+      "email": {
+        "pergunta": "E por último, seu melhor *e-mail* para enviarmos o contrato e os detalhes técnicos:",
+        "regex": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+        "mensagem_erro": "Esse e-mail parece inválido 😅 Pode enviar novamente?"
+      }
+    }
+  },
+  "automacao": {
+    "nome": "Contratação de Automação",
+    "passos": [
+      {
+        "key": "detalhes_projeto",
+        "pergunta": "Excelente escolha! ⚡ Automação economiza um tempo precioso. *Pode me contar qual processo manual você mais deseja automatizar ou integrar hoje?*",
+        "proximo": "contato"
+      }
+    ],
+    "validacao_contato": {
+      "telefone": {
+        "pergunta": "Entendido! Vamos agilizar isso. Me envie seu *WhatsApp com DDD*:",
+        "regex": "^\\d{10,11}$",
+        "mensagem_erro": "Número inválido 😅 Envie com DDD."
+      },
+      "email": {
+        "pergunta": "Agora seu *e-mail*:",
+        "regex": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+        "mensagem_erro": "E-mail inválido 😅 Tente novamente."
+      }
+    }
+  }
+}

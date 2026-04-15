@@ -1,0 +1,8 @@
+{
+  "boas_vindas": [
+    "👋 Olá! Eu sou o *WhataBotz* — automação inteligente para WhatsApp.\n\nAntes de começarmos, me diz uma coisa… *como posso te chamar?*",
+    "Olá! 🤖 Boas-vindas ao *WhataBotz*!\n\nSou a IA que vai organizar seu atendimento e te ajudar a vender mais. ✨\n\nPra começar, *qual o seu nome?*"
+  ],
+  "menu_principal": "Perfeito, *{nome}*! Me diz uma coisa…\n\n👉 *Você quer:*\n\n{menu}\n\n{dica}",
+  "pos_fluxo": "🔥 *Pronto, {nome}*!\n\nJá tenho tudo que preciso. Em breve você recebe o retorno!\n\n💡 Enquanto isso, se quiser acelerar, posso já te mostrar uma prévia ou tirar qualquer dúvida aqui mesmo 😉"
+}

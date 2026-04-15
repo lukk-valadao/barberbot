@@ -1,0 +1,44 @@
+{
+  "bot": {
+    "ativo": true,
+    "nome": "WhataBotz Pro",
+    "icone": "🤖",
+    "descricao": "Assistente virtual inteligente para WhatsApp com atendimento 24/7, IA avançada e integração total.",
+    "ideal_para": "Empresas que desejam escalar o atendimento sem aumentar a equipe.",
+    "gatilhos": [
+      "bot",
+      "whatsapp",
+      "chatbot",
+      "atendente virtual",
+      "robô",
+      "Bot",
+      "Whatsapp",
+      "Chatbot",
+      "Atendente virtual",
+      "Robô"
+    ],
+    "fluxo_contratacao": "flows/hiring/bot.json"
+  },
+  "automacao": {
+    "ativo": true,
+    "nome": "Automação de Processos",
+    "icone": "⚡",
+    "descricao": "Fluxos de trabalho automatizados que reduzem tarefas manuais e integram seus sistemas.",
+    "ideal_para": "Equipes que perdem tempo com processos repetitivos.",
+    "gatilhos": [
+      "automação",
+      "automacao",
+      "processo",
+      "fluxo",
+      "otimizar",
+      "Automação",
+      "Automacao",
+      "Processo",
+      "Fluxo",
+      "Otimizar",
+      "automatizar",
+      "Automatizar"
+    ],
+    "fluxo_contratacao": "flows/hiring/automation.json"
+  }
+}

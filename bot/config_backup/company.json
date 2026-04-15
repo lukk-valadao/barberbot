@@ -1,0 +1,25 @@
+{
+  "empresa": {
+    "nome": "Noir Code Tech",
+    "segmento": "tecnologia",
+    "telefone_atendimento": "5541995949975",
+    "endereco": "Curitiba - PR",
+    "endereco_completo": "Santa Felicidade, Curitiba - PR",
+    "horario_funcionamento": "Segunda a Sexta, 09h às 18h",
+    "horario_suporte": "Suporte emergencial: 24/7 via WhatsApp",
+    "formas_pagamento": ["Pix", "Transferência", "Cartão", "Boleto"],
+    "maps_link": "https://maps.google.com/?q=Curitiba+PR",
+    "instagram": "@noircodetechblog",
+    "github": "https://github.com/lukk-valadao",
+    "email": "noircode@proton.me",
+    "site": "www.noircode.com.br",
+    "linkedin": "linkedin.com/",
+    "tempo_resposta": "24h úteis"
+  },
+  "bot": {
+    "nome": "WhataBotz",
+    "tom_de_voz": "carinhoso",
+    "usar_emojis": true,
+    "idioma": "pt-BR"
+  }
+}
