@@ -322,6 +322,56 @@ class DatabaseService {
     // ================================================
     // FEEDBACK LOOP — registra fallbacks para análise
     // ================================================
+    // ================================================
+    // CUSTOMERS — Gerenciamento de Clientes (Área do Cliente)
+    // ================================================
+    async getCustomer(phoneId) {
+        try {
+            const result = await this.pool.query('SELECT * FROM customers WHERE phone_id = $1', [phoneId]);
+            return result.rows[0] || null;
+        } catch (error) {
+            console.error('Erro ao obter cliente do DB:', error.message);
+            return null;
+        }
+    }
+
+    async saveCustomer(customer) {
+        const { phone_id, name, email, password_hash, preferences = {}, metadata = {} } = customer;
+        const query = `
+            INSERT INTO customers (phone_id, name, email, password_hash, preferences, metadata)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (phone_id) DO UPDATE SET
+                name = EXCLUDED.name,
+                email = EXCLUDED.email,
+                password_hash = COALESCE(EXCLUDED.password_hash, customers.password_hash),
+                preferences = customers.preferences || EXCLUDED.preferences,
+                metadata = customers.metadata || EXCLUDED.metadata,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING *
+        `;
+        try {
+            const result = await this.pool.query(query, [phone_id, name, email, password_hash, JSON.stringify(preferences), JSON.stringify(metadata)]);
+            return result.rows[0];
+        } catch (error) {
+            console.error('Erro ao salvar cliente no DB:', error.message);
+            throw error;
+        }
+    }
+
+    async updateCustomerPreference(phoneId, style) {
+        const query = `
+            UPDATE customers 
+            SET preferences = jsonb_set(COALESCE(preferences, '{}'::jsonb), '{preferred_styles}', 
+                COALESCE(preferences->'preferred_styles', '[]'::jsonb) || jsonb_build_array($2::text))
+            WHERE phone_id = $1
+        `;
+        try {
+            await this.pool.query(query, [phoneId, style]);
+        } catch (error) {
+            console.error('Erro ao atualizar preferência do cliente:', error.message);
+        }
+    }
+
     async saveFallbackLog({ phone_id, nome, message, intent_guess = null, nivel = 1, context = {} }) {
         try {
             const safeContext = {

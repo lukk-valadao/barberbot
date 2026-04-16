@@ -436,6 +436,15 @@ class MessageHandler {
       return this._send(client, chatId, `Você já possui ${limitCheck.activeBookings} agendamento(s) ativo(s). Para seguir, fale com um atendente e ajuste um dos horários primeiro.`);
     }
 
+    // 👤 CHECK CUSTOMER REGISTRATION
+    const customer = await db.getCustomer(chatId);
+    if (!customer) {
+      estado.fluxo_atual = 'registro_cliente';
+      estado.passo_atual = 0;
+      estado.contexto.pos_registro_fluxo = 'agendamento';
+      return this._processCustomerRegistrationFlow(client, { from: chatId }, estado, '');
+    }
+
     estado.fluxo_atual = 'agendamento';
     estado.etapa = 'menu';
     estado.passo_atual = 0;
@@ -659,6 +668,67 @@ class MessageHandler {
       data: this._formatDateLabel(slot.date),
       hora: slot.start
     }));
+  }
+
+  async _processCustomerRegistrationFlow(client, msg, estado, texto) {
+    const vars = this._getBaseVars(estado);
+    const textoLower = this._normalizar(texto);
+
+    // Escape hatch
+    if (['cancelar', 'sair', 'parar', 'menu'].includes(textoLower)) {
+      estado.fluxo_atual = null;
+      estado.etapa = 'menu';
+      return this._enviarMenu(client, msg.from, estado);
+    }
+
+    if (estado.passo_atual === 0) {
+      if (!estado.nome || estado.nome.includes('Amigo')) {
+        estado.passo_atual = 1;
+        return this._send(client, msg.from, 'Vejo que você ainda não tem cadastro por aqui! 💈\n\nVamos fazer rapidinho para você ter acesso à nossa área do cliente no futuro. Qual o seu nome completo?');
+      } else {
+        estado.passo_atual = 2;
+        return this._send(client, msg.from, `Fala, ${estado.nome}! Pra gente concluir seu cadastro, escolha uma *senha* de acesso para sua futura área do cliente:`);
+      }
+    }
+
+    if (estado.passo_atual === 1) {
+      estado.nome = texto.trim();
+      estado.passo_atual = 2;
+      return this._send(client, msg.from, `Prazer, ${estado.nome}! Agora, escolha uma *senha* de acesso para sua futura área do cliente:`);
+    }
+
+    if (estado.passo_atual === 2) {
+      const password = texto.trim();
+      if (password.length < 4) {
+        return this._send(client, msg.from, 'Por favor, escolha uma senha com pelo menos 4 caracteres.');
+      }
+
+      try {
+        await db.saveCustomer({
+          phone_id: msg.from,
+          name: estado.nome,
+          password_hash: password // Futuramente podemos aplicar um hash SHA-256 aqui
+        });
+
+        await this._send(client, msg.from, '✅ Cadastro realizado com sucesso! Agora vamos seguir com o seu agendamento.');
+        
+        // Redireciona de volta para o fluxo original
+        const posRegistro = estado.contexto.pos_registro_fluxo;
+        estado.fluxo_atual = null; // Limpa para resetar
+        delete estado.contexto.pos_registro_fluxo;
+
+        if (posRegistro === 'agendamento') {
+          return this._startBookingFlow(client, msg.from, estado);
+        } else {
+          estado.etapa = 'menu';
+          return this._enviarMenu(client, msg.from, estado);
+        }
+
+      } catch (err) {
+        console.error('Erro ao registrar cliente:', err);
+        return this._send(client, msg.from, '⚠️ Tive um probleminha ao salvar seu cadastro. Vamos tentar seguir direto com o agendamento.');
+      }
+    }
   }
 
   _getMenuSummary() {
@@ -1380,6 +1450,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           const res = await this._processBookingFlow(client, msg, estado, texto);
           if (res !== undefined) return res;
           // Se retornou undefined, significa que deu "escape" para processar como intenção global abaixo
+        } else if (estado.fluxo_atual === 'registro_cliente') {
+          return await this._processCustomerRegistrationFlow(client, msg, estado, texto);
         } else {
           return await this.processarFluxo(client, msg, estado, texto, estado.fluxo_atual);
         }
@@ -1414,6 +1486,9 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         telefone: msg.from,
         estilo: texto
       });
+
+      // 🔥 PERSISTÊNCIA EM CUSTOMERS: Salva o interesse como preferência
+      db.updateCustomerPreference(msg.from, texto).catch(() => {});
 
       const confirmMsg = `Boa escolha! 🔥 Vamos agendar seu horário para garantir esse novo visual?`;
       await this._send(client, msg.from, confirmMsg);
