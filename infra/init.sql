@@ -309,7 +309,7 @@ INSERT INTO settings (category, key, value) VALUES
     "min_notice_hours": 1,
     "max_days_ahead": 30,
     "allow_professional_choice": true,
-    "max_active_bookings_per_phone": 2,
+    "max_active_bookings_per_phone": 7,
     "cancel_notice_hours": 2
 }'::jsonb)
 ON CONFLICT (category, key) DO UPDATE SET value = EXCLUDED.value;
@@ -393,7 +393,15 @@ INSERT INTO settings (category, key, value) VALUES
     "saudacao_respostas": ["Opa! 👊 Tranquilo?", "E aí! Em que posso ajudar?", "Fala mestre! 🧔"],
     "despedida_respostas": ["Valeu, mestre! Te vejo na cadeira! ✂️", "Até mais, parceiro! 👋", "Fica na paz! 👊"],
     "agradecimento_respostas": ["Tamo junto! 👊", "Que isso, mestre! Precisando é só chamar.", "É nóis! 🧔"],
-    "quem_sou_eu": ["Sou o *BarbaBot*, o mestre digital da {empresa.nome}! 🤖"]
+    "confirmacao_respostas": ["Beleza! ✅ Seguimos em frente."],
+    "atencao_respostas": ["Oie, *{nome}*! 👋 Estou aqui sim!"],
+    "quem_sou_eu": ["Sou o *BarbaBot*, o mestre digital da {empresa.nome}! 🤖"],
+    "saudacoes_triggers": ["oi", "ola", "olá", "eae", "eai", "oie", "salve", "bom dia", "boa tarde", "boa noite", "hey", "hello", "hi", "hola", "buenas", "que tal", "opa", "alô", "alo", "ol", "oii", "oiii", "oiiii", "oieee", "fala", "opa mestre", "boa", "bom", "opa parceiro", "turu bom", "tudo joia", "tudo firme", "suave"],
+    "despedidas_triggers": ["tchau", "adeus", "até logo", "ate logo", "flw", "falou", "bye", "goodbye", "see ya", "até mais", "ate mais", "encerrar", "fim", "finalizar", "fui", "vou indo", "tamo junto", "abraço", "abracos", "vlw flw", "ate a proxima", "fui mestre", "hasta luego", "chau"],
+    "agradecimentos_triggers": ["obrigado", "obrigada", "valeu", "vlw", "thanks", "thank you", "gracias", "merci", "grato", "grata", "agradeço", "agradece", "brigado", "brigada", "obrig", "vlwzao", "tamo junto", "obg"],
+    "confirmacoes_triggers": ["ok", "beleza", "entendi", "certo", "correto", "show", "joia", "blz", "tá bom", "ta bom", "combinado", "pode", "ss", "sim", "bora", "fechado", "fechou", "dale", "top"],
+    "atencao_triggers": ["tem alguém", "tem alguem", "ei", "opa", "alô", "alo", "tá aí", "ta ai", "me ouviu", "me escuta", "cade", "sumiu"],
+    "meta_triggers": ["voce e um robo", "voce e robo", "e um robo", "e robo", "voce e bot", "voce e ia", "voce e humana", "voce e humano", "falo com quem", "quem fala", "quem esta falando", "quem e voce", "quem e vc", "identidade", "voce e real", "humano ou robo"]
 }'::jsonb),
 ('intents', 'agendar_horario', '{
     "acao": "iniciar_agendamento",
