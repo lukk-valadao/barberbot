@@ -106,6 +106,12 @@ class MessageHandler {
       maps: emp.maps_link || '-'
     };
 
+    // --- BLOCO DINÂMICO DE SERVIÇOS E PREÇOS ---
+    const servicosAtivos = this._getServicesList();
+    vars.lista_servicos = servicosAtivos.length > 0 
+      ? servicosAtivos.map(s => `• ${s.name || s.nome} - R$ ${s.price || s.valor || 0}`).join('\n')
+      : 'Nenhum serviço disponível no momento.';
+
     // --- BLOCOS DINÂMICOS PARA O NOVO PROMPT DASHBOARD ---
     vars.EMPRESA_INFO = `Nome: ${vars.empresa}\nSegmento: ${vars.segmento}\nEmail: ${vars.email}\nSite: ${vars.site}`;
     
@@ -144,6 +150,47 @@ class MessageHandler {
       const variation = Math.floor(Math.random() * 600);
       await this._delay(base + variation);
     } catch { await this._delay(400); }
+  }
+
+  async _sendGallery(client, chatId, vars) {
+    try {
+      const res = await db.pool.query("SELECT value FROM settings WHERE category = 'gallery' AND key = 'cortes'");
+      const cortes = res.rows[0]?.value || [];
+      const ativos = cortes.filter(c => c.ativo).sort((a, b) => (a.ordem || 0) - (b.ordem || 0)).slice(0, 5);
+
+
+      if (ativos.length === 0) {
+          const msgVazia = this._getMsg('gallery.vazia', 'No momento não temos fotos para mostrar, mas garanto que sairá daqui satisfeito! 😊✂️');
+          return this._send(client, chatId, this._render(msgVazia, vars));
+      }
+
+      await this._send(client, chatId, "Separei alguns estilos que estão em alta 🔥\nDá uma olhada:");
+
+      for (const corte of ativos) {
+          // Pequena pausa para não sobrecarregar
+          await new Promise(resolve => setTimeout(resolve, 800));
+          
+          const pathImg = path.join(__dirname, '../../assets/cortes', path.basename(corte.imagem_url));
+          
+          if (await fs.pathExists(pathImg)) {
+              const media = MessageMedia.fromFilePath(pathImg);
+              const caption = `✂️ *${corte.nome}*\n${corte.descricao || ''}`;
+              await client.sendMessage(chatId, media, { caption });
+          } else {
+              console.warn(`[GALLERY] Arquivo não encontrado: ${pathImg}`);
+              // Fallback se imagem sumir: manda só o texto
+              await this._send(client, chatId, `✂️ *${corte.nome}*\n${corte.descricao || ''}`);
+          }
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 800));
+      const msgFim = this._getMsg('gallery.pos_galeria', 'Curtiu algum? 😏\n\nMe fala qual você gostou que eu já te ajudo a agendar 👇');
+      return this._send(client, chatId, this._render(msgFim, vars));
+
+    } catch (err) {
+      console.error('[GALLERY ERROR]', err);
+      return this._send(client, chatId, 'Oops, tive um probleminha ao carregar as fotos. Tente novamente em instantes!');
+    }
   }
 
   async _send(client, target, message) {
@@ -289,7 +336,12 @@ class MessageHandler {
   }
 
   _getStaffList() {
-    return Array.isArray(this.configs.company?.staff) ? this.configs.company.staff.filter(person => person?.ativo !== false) : [];
+    // Prioriza os dados injetados pelo ConfigLoader vindo do banco dinâmico (Dashboard)
+    const dynamicStaff = this.configs.company?.staff;
+    if (Array.isArray(dynamicStaff) && dynamicStaff.length > 0) {
+      return dynamicStaff.filter(person => person?.ativo !== false);
+    }
+    return [];
   }
 
   _formatDateLabel(dateStr) {
@@ -375,11 +427,9 @@ class MessageHandler {
     const prompt = this._getMsg('flow_control.booking_service_prompt', 'Qual serviço você deseja?\n\n1 - Corte\n2 - Barba\n3 - Corte + Barba\n4 - Sobrancelha');
     const services = this._getServicesList();
     const dynamicPrompt = services.length > 0
-      ? `Qual serviço você deseja?\n\n${services.map((service, index) => `${index + 1} - ${service.nome}`).join('\n')}`
+      ? `Qual serviço você deseja?\n\n${services.map((service, index) => `${index + 1} - ${service.name || service.nome}`).join('\n')}`
       : prompt;
 
-    const startMsg = this._getMsg('flow_control.booking_start', 'Fechou! Vamos montar seu agendamento 👊');
-    await this._send(client, chatId, this._render(startMsg, this._getBaseVars(estado)));
     return this._send(client, chatId, dynamicPrompt);
   }
 
@@ -420,17 +470,17 @@ class MessageHandler {
       const service = this._getServiceByInput(texto);
       if (!service) {
         const prompt = this._getMsg('flow_control.booking_service_prompt', 'Qual serviço você deseja?');
-        return this._send(client, msg.from, `${prompt}\n\n${services.map((item, index) => `${index + 1} - ${item.nome}`).join('\n')}`);
+        return this._send(client, msg.from, `${prompt}\n\n${services.map((item, index) => `${index + 1} - ${item.name || item.nome}`).join('\n')}`);
       }
 
       booking.serviceId = service.id;
-      booking.serviceName = service.nome;
-      booking.durationMin = service.duracao_min;
+      booking.serviceName = service.name || service.nome;
+      booking.durationMin = service.duration_min || service.duracao_min;
 
       const allowProfessionalChoice = this.configs.company?.booking_rules?.allow_professional_choice !== false;
       if (allowProfessionalChoice && staff.length > 0) {
         const prompt = this._getMsg('flow_control.booking_professional_prompt', 'Quer escolher um profissional?');
-        return this._send(client, msg.from, `${prompt}\n\n${staff.map((person, index) => `${index + 1} - ${person.nome}`).join('\n')}\n${staff.length + 1} - Tanto faz`);
+        return this._send(client, msg.from, `${prompt}\n\n${staff.map((person, index) => `${index + 1} - ${person.name || person.nome}`).join('\n')}\n${staff.length + 1} - Tanto faz`);
       }
 
       booking.professionalId = null;
@@ -442,11 +492,11 @@ class MessageHandler {
       const professional = this._getProfessionalByInput(texto);
       if (!professional && texto.trim()) {
         const prompt = this._getMsg('flow_control.booking_professional_prompt', 'Quer escolher um profissional?');
-        return this._send(client, msg.from, `${prompt}\n\n${staff.map((person, index) => `${index + 1} - ${person.nome}`).join('\n')}\n${staff.length + 1} - Tanto faz`);
+        return this._send(client, msg.from, `${prompt}\n\n${staff.map((person, index) => `${index + 1} - ${person.name || person.nome}`).join('\n')}\n${staff.length + 1} - Tanto faz`);
       }
 
       booking.professionalId = professional?.id || null;
-      booking.professionalName = professional?.nome || 'Tanto faz';
+      booking.professionalName = professional?.name || professional?.nome || 'Tanto faz';
       const service = services.find(item => item.id === booking.serviceId);
       return this._sendBookingDateOptions(client, msg.from, estado, service, booking.professionalId);
     }
@@ -477,6 +527,9 @@ class MessageHandler {
       booking.professionalId = selectedSlot.professionalId;
       booking.professionalName = selectedSlot.professionalName;
 
+      // Importante: Zeramos o estado de erro de confirmação para este novo turno
+      booking.waitingConfirmation = true;
+
       const template = this.configs.flows?.booking?.confirmation_template || 'Confirmar agendamento?\n\nServiço: {servico}\nProfissional: {profissional}\nData: {data}\nHora: {hora}\n\n1 - Confirmar\n2 - Cancelar';
       return this._send(client, msg.from, this._render(template, {
         ...this._getBaseVars(estado),
@@ -487,9 +540,11 @@ class MessageHandler {
       }));
     }
 
+    // Se chegou aqui e tem waitingConfirmation, estamos na etapa final
+    const numConfirm = this._extrairNumero(texto);
     const normalized = this._normalizar(texto);
-    const confirm = ['1', 'sim', 'confirmar', 'confirmo', 's'].includes(normalized);
-    const cancel = ['2', 'cancelar', 'nao', 'não', 'n'].includes(normalized);
+    const confirm = numConfirm === '1' || ['sim', 'confirmar', 'confirmo', 'show', 'bora', 'ok', 's'].includes(normalized);
+    const cancel = numConfirm === '2' || ['cancelar', 'nao', 'não', 'n'].includes(normalized);
 
     if (cancel) {
       this._clearBookingState(estado);
@@ -519,21 +574,26 @@ class MessageHandler {
       return this._send(client, msg.from, 'Esse horário acabou de ficar indisponível. Vou te mostrar as opções atualizadas.');
     }
 
-    await this.bookingService.createBooking({
-      userId: msg.from,
-      estado,
-      service,
-      slot
-    });
+    try {
+      await this.bookingService.createBooking({
+        userId: msg.from,
+        estado,
+        service,
+        slot
+      });
 
-    // Notifica o Dashboard (Som de PING específico para agendamento)
-    this._notifyDashboard('NEW_APPOINTMENT', {
-      cliente: estado.nome,
-      servico: service.nome,
-      data: slot.date,
-      hora: slot.start,
-      profissional: slot.professionalName
-    });
+      // Notifica o Dashboard (Som de PING específico para agendamento)
+      this._notifyDashboard('NEW_APPOINTMENT', {
+        cliente: estado.nome,
+        servico: service.name || service.nome,
+        data: slot.date,
+        hora: slot.start,
+        profissional: slot.professionalName
+      });
+    } catch (err) {
+      console.error('❌ Falha ao processar agendamento final:', err.message);
+      return this._send(client, msg.from, '⚠️ Tive um problema técnico ao confirmar seu agendamento. Por favor, tente novamente em alguns instantes ou fale com um atendente.');
+    }
 
 
     this.atualizarMetrica('fluxos_concluidos');
@@ -544,7 +604,7 @@ class MessageHandler {
 
     return this._send(client, msg.from, this._render(confirmedMsg, {
       ...this._getBaseVars(estado),
-      servico: service.nome,
+      servico: service.name || service.nome,
       profissional: slot.professionalName,
       data: this._formatDateLabel(slot.date),
       hora: slot.start
@@ -639,6 +699,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
       return regex.test(t);
     })) {
+      // 🔥 RESET DE ESTADO NA SAUDAÇÃO: Se o usuário diz "Oi", limpamos qualquer estágio pós-fluxo
+      if (estado.etapa?.startsWith('pos_')) {
+        estado.etapa = 'menu';
+      }
       const resps = this._getMsg('conversational.saudacao_respostas', [`${vars.saudacao}, *${nome}*! 😊 Como posso te ajudar?`, `Oie, *${nome}*! 🤗 Em que posso ser útil?`, `${vars.saudacao}! 💙 Estou aqui pra te atender. O que precisa?`]);
       const respsArr = Array.isArray(resps) ? resps : [resps];
       return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
@@ -1211,6 +1275,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         }
       }
 
+
       const clean = nomeEncontrado.split(' ')[0].replace(/[^a-zA-ZÀ-ÿ\s]/g, '').trim();
       const normalizado = this._normalizar(clean);
 
@@ -1223,52 +1288,45 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return this._enviarMenu(client, msg.from, estado);
     }
 
-    // 8. INTENÇÕES — declarada antes do bloco pos_ para evitar uso antes de declaração
+    // 🎯 Captura intenção global, mas damos prioridade aos fluxos ativos
     const intencao = this.encontrarIntencao(texto);
-
-    // 4. PÓS-FLUXO
-    if (estado.etapa?.startsWith('pos_')) {
-      if (/^[1-6]$/.test(num)) {
-        estado.etapa = 'menu';
-        return this._enviarMenu(client, msg.from, estado);
-      }
-      if (textoLower.includes('protocolo') && estado.protocolo_atual) {
-        const msgProt = this._getMsg('flow_control.protocolo', `📋 *Seu protocolo:* {protocolo}\nGuarde este número!`);
-        return this._send(client, msg.from, this._render(msgProt, { ...vars, protocolo: estado.protocolo_atual }));
-      }
-      if (intencao?.acao === 'iniciar_orcamento') {
-        // 🔥 Inicia novo orçamento preservando contato
-        estado.fluxo_atual = 'orcamento'; estado.etapa = 'menu';
-        return this.processarFluxo(client, msg, estado, texto, 'orcamento', true);
-      }
-      if (intencao?.acao === 'iniciar_contratacao') {
-        estado.fluxo_atual = 'contratacao'; estado.servico_selecionado = null; estado.passo_atual = 0; estado.etapa = 'menu';
-        const msgContratar = this._getMsg('flow_control.contratacao', 'Perfeito! 🎉\n*Qual serviço você deseja contratar?*\n\nDescreva ou digite o nome.');
-        return this._send(client, msg.from, this._render(msgContratar, vars));
-      }
-      const matchServ = Object.entries(this.configs.services || {}).find(([k, v]) => v.ativo && (v.gatilhos || []).some(g => textoLower.includes(this._normalizar(g))));
-      if (matchServ && !this.conversacional.meta.some(p => textoLower.includes(p))) {
-        estado.fluxo_atual = 'contratacao'; estado.servico_selecionado = matchServ[0];
-        return this.processarFluxo(client, msg, estado, '', 'contratacao', true);
-      }
-
-      // 🧠 IA NO PÓS-FLUXO: Consulta a IA antes de responder genericamente
-      const aiRespPos = await this._tryAI(texto, estado, vars);
-      if (aiRespPos) return this._send(client, msg.from, aiRespPos);
-
-      const msgPos = this._getMsg('greetings.pos_fluxo', '😊 Estou à disposição, *{nome}*! Digite "menu" para ver as opções.');
-      return this._send(client, msg.from, this._render(msgPos, vars));
+    if (intencao) {
+      this.metricas.total_mensagens++; 
     }
 
-    // 5. FLUXOS ATIVOS (Máxima Prioridade se o estado existir)
+    // 4. PÓS-FLUXO (Transição rápida após agendamento/orçamento)
+    if (estado.etapa?.startsWith('pos_')) {
+      if (intencao || /^[1-6]$/.test(num) || textoLower.includes('protocolo')) {
+          estado.etapa = 'menu';
+          if (/^[1-6]$/.test(num)) return this._enviarMenu(client, msg.from, estado);
+          if (textoLower.includes('protocolo') && estado.protocolo_atual) {
+             const msgProt = this._getMsg('flow_control.protocolo', `📋 *Seu protocolo:* {protocolo}\nGuarde este número!`);
+             return this._send(client, msg.from, this._render(msgProt, { ...vars, protocolo: estado.protocolo_atual }));
+          }
+          // Deixa cair nas intenções globais se houver (Item 8)
+      } else {
+          const aiRespPos = await this._tryAI(texto, estado, vars);
+          if (aiRespPos) return this._send(client, msg.from, aiRespPos);
+
+          const msgPos = this._getMsg('greetings.pos_fluxo', '😊 Estou à disposição! Digite "menu" para ver as opções.');
+          estado.etapa = 'menu'; 
+          return this._send(client, msg.from, this._render(msgPos, vars));
+      }
+    }
+
+    // 5. FLUXO ATIVO (Prioridade Total)
+    // CRÍTICO: Se estiver em um fluxo ativo, retorna direto após processar para evitar duplicidade com intenções.
     if (estado.fluxo_atual) {
-      // Se o usuário digitar um comando global de saída, permitimos sair do fluxo
       const isGlobalSair = ['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar', 'menu', 'voltar'].includes(textoLower);
       if (!isGlobalSair) {
         if (estado.fluxo_atual === 'agendamento') {
-          return this._processBookingFlow(client, msg, estado, texto);
+          return await this._processBookingFlow(client, msg, estado, texto);
         }
-        return this.processarFluxo(client, msg, estado, texto, estado.fluxo_atual);
+        return await this.processarFluxo(client, msg, estado, texto, estado.fluxo_atual);
+      } else {
+        estado.fluxo_atual = null;
+        estado.etapa = 'menu';
+        return this._enviarMenu(client, msg.from, estado);
       }
     }
 
@@ -1291,31 +1349,65 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
 
       this.atualizarMetrica('respostas_corretas'); estado.contador_fallback = 0;
-      if (intencao.acao === 'mostrar_menu') { 
-        estado.etapa = 'menu'; 
-        return this._enviarMenu(client, msg.from, estado); 
+      if (intencao.acao === 'mostrar_menu') {
+        estado.etapa = 'menu';
+        return this._enviarMenu(client, msg.from, estado);
       }
+      
+      if (intencao.acao === 'iniciar_agendamento') {
+        return this._startBookingFlow(client, msg.from, estado);
+      }
+
       if (intencao.acao === 'iniciar_orcamento') {
         estado.fluxo_atual = 'orcamento';
         return this.processarFluxo(client, msg, estado, '', 'orcamento', true);
       }
+
       if (intencao.acao === 'iniciar_especialista') {
         estado.fluxo_atual = 'especialista';
         return this.processarFluxo(client, msg, estado, '', 'especialista', true);
       }
+
       if (intencao.acao === 'iniciar_ativacao') {
         estado.fluxo_atual = 'ativacao';
         return this.processarFluxo(client, msg, estado, '', 'ativacao', true);
       }
+
       if (intencao.acao === 'iniciar_contratacao') {
         estado.fluxo_atual = 'contratacao'; estado.servico_selecionado = null; estado.passo_atual = 0;
         const msgContratar = this._getMsg('flow_control.contratacao', 'Perfeito! 🎉\n*Qual serviço você deseja contratar?*\n\nDescreva ou digite o nome.');
         return this._send(client, msg.from, this._render(msgContratar, vars));
       }
-      if (Array.isArray(intencao.respostas)) {
+
+      if (intencao.acao === 'consultar_horarios') {
+        return this._sendQuickAvailability(client, msg.from);
+      }
+
+      if (intencao.acao === 'transferir_humano' || intencao.acao === 'solicitar_humanos') {
+        const atendimento = this.configs.company?.atendimento || { online: true };
+        const isOnline = atendimento.online !== false;
+        if (isOnline) {
+          this._notifyDashboard('HUMAN_REQUEST', { nome: estado.nome, telefone: msg.from, motivo: 'Intenção NLP' });
+        }
+        const handoffMsg = isOnline 
+          ? (atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊')
+          : (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕');
+        return this._send(client, msg.from, this._render(handoffMsg, vars));
+      }
+
+      if (intencao.acao === 'mostrar_contato') {
+        return this.handleContato(client, msg.from);
+      }
+
+      if (intencao.acao === 'ver_cortes') {
+        return this._sendGallery(client, msg.from, vars);
+      }
+
+      if (Array.isArray(intencao.respostas) && intencao.respostas.length > 0) {
         return this._send(client, msg.from, this._render(intencao.respostas[Math.floor(Math.random() * intencao.respostas.length)], vars));
       }
     }
+
 
     // 9. OPÇÕES NUMÉRICAS DINÂMICAS 🚀
     // Só entra aqui se for um número de 1 a 6 e a mensagem for curta (evita "Quero 1 robo")
@@ -1329,7 +1421,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       const infoOnlyActions = ['mostrar_como_funciona', 'mostrar_valores', 'mostrar_contato', 'nenhuma', 'exibir_informativo'];
 
       // Se houver uma resposta configurada no Dashboard (Menu Digital), ela é a PRIORIDADE
-      if (itemMenu?.resposta && num !== '6') {
+      // EXCETO se for o início de um agendamento (num 1), para evitar mensagens duplicadas com a lógica do sistema.
+      if (itemMenu?.resposta && num !== '1' && action !== 'iniciar_agendamento' && num !== '6') {
         await this._send(client, msg.from, this._render(itemMenu.resposta, vars));
         
         // Se a opção for puramente informativa (sem ação de fluxo ou sistemas complexos), encerramos aqui.
@@ -1365,6 +1458,11 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         
         return this._send(client, msg.from, this._render(handoffMsg, vars));
       }
+
+      if (action === 'ver_cortes' || itemMenu?.node === 'galeria') {
+        return this._sendGallery(client, msg.from, vars);
+      }
+
 
       if (itemMenu?.node === 'promocoes') {
         const promoHighlight = this._getMsg('promotions.highlight', itemMenu?.resposta || '🔥 Promoções indisponíveis no momento.');
@@ -1440,7 +1538,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
   handleServicos(client, chatId) {
     const servicos = this._getServicesList();
-    const msg = `⚙️ *Nossos Serviços*\n\n${servicos.map(s => `${s.icone || '•'} *${s.nome}* - R$ ${Number(s.valor || 0).toFixed(2)}`).join('\n') || '• Nenhum serviço cadastrado'}\n\n💡 Digite o nome do serviço para detalhes ou "menu" para voltar.`;
+    const msg = `⚙️ *Nossos Serviços*\n\n${servicos.map(s => `${s.icone || '•'} *${s.name || s.nome}* - R$ ${Number(s.price || s.valor || 0).toFixed(2)}`).join('\n') || '• Nenhum serviço cadastrado'}\n\n💡 Digite o nome do serviço para detalhes ou "menu" para voltar.`;
     return this._send(client, chatId, msg);
   }
 

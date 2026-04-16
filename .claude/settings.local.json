@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Search",
+      "Edit",
+      "Write",
+      "Bash"
+    ],
+    "defaultMode": "acceptEdits"
+  },
+  "theme": "dark",
+  "modelParams": {
+    "temperature": 0.3,
+    "max_tokens": 8192,
+    "top_p": 0.95
+  },
+  "streaming": true
+}

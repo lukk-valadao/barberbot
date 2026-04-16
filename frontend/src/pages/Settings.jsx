@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck } from 'lucide-react';
+import { useEffect, useState, useCallback, memo, useMemo } from 'react';
+import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload } from 'lucide-react';
+
 import { API_URL, fetchWithAuth } from '../api';
 
 const AI_TEMPLATES = {
@@ -17,66 +18,506 @@ const AI_TEMPLATES = {
   }
 };
 
+// === COMPONENTES AUXILIARES (DEFINIDOS FORA PARA EVITAR REMOUNT) ===
+
+const Modal = memo(({ title, show, onClose, onSave, children }) => {
+  if (!show) return null;
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-md" onClick={onClose} />
+      <div className="glass-panel w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[3rem] border border-white/10 relative z-10 shadow-2xl duration-200">
+        <header className="p-8 border-b border-white/5 flex justify-between items-center sticky top-0 bg-[#0d0f14]/80 backdrop-blur-xl z-20">
+          <h3 className="text-xl font-black text-white uppercase tracking-tighter">{title}</h3>
+          <button onClick={onClose} className="p-2 hover:bg-white/5 rounded-full transition-all text-textMuted hover:text-white">✕</button>
+        </header>
+        <div className="p-8 space-y-6">
+          {children}
+        </div>
+        <footer className="p-8 border-t border-white/5 flex justify-end gap-3 sticky bottom-0 bg-[#0d0f14]/80 backdrop-blur-xl z-20">
+          <button onClick={onClose} className="px-6 py-2 rounded-xl text-sm font-bold text-textMuted hover:text-white transition-all">Cancelar</button>
+          <button onClick={onSave} className="px-8 py-2 bg-primary text-secondary rounded-xl text-sm font-black uppercase tracking-widest hover:scale-105 transition-all">Salvar Alterações</button>
+        </footer>
+      </div>
+    </div>
+  );
+});
+
+
+const SaveButton = memo(({ category, savingStatus, settings, draftSettings, onSave }) => {
+  const status = savingStatus[category];
+  const isDirty = JSON.stringify(settings?.[category]) !== JSON.stringify(draftSettings?.[category]);
+
+  return (
+    <button
+      onClick={() => onSave(category)}
+      disabled={!isDirty || status === 'saving'}
+      className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold transition-all shadow-lg ${status === 'saved' ? 'bg-emerald-500 text-white' :
+        status === 'error' ? 'bg-red-500 text-white' :
+          isDirty ? 'bg-primary text-secondary hover:scale-105 active:scale-95' : 'bg-white/5 text-textMuted cursor-not-allowed'
+        }`}
+    >
+      {status === 'saving' ? <RefreshCw className="w-4 h-4 animate-spin" /> :
+        status === 'saved' ? <CheckCircle2 className="w-4 h-4" /> :
+          status === 'error' ? <AlertCircle className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+      {status === 'saving' ? 'Salvando...' :
+        status === 'saved' ? 'Salvo com Sucesso!' :
+          status === 'error' ? 'Erro ao Salvar' : 'Salvar Alterações'}
+    </button>
+  );
+});
+
+
+const KeywordEditor = memo(({ value, onChange, label, placeholder, icon: Icon, color = "primary" }) => {
+  const [inputValue, setInputValue] = useState("");
+
+  const addTag = () => {
+    const tag = inputValue.trim().toLowerCase();
+    if (tag && !value.includes(tag)) {
+      onChange([...value, tag]);
+      setInputValue("");
+    }
+  };
+
+  const removeTag = (tagToRemove) => {
+    onChange(value.filter(t => t !== tagToRemove));
+  };
+
+  return (
+    <div className="space-y-4 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5 group hover:border-white/10 transition-all">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className={`p-2.5 rounded-2xl bg-${color}-500/10 text-${color}-400 border border-${color}-500/20`}>
+            {Icon && <Icon className="w-5 h-5" />}
+          </div>
+          <div>
+            <h4 className="text-sm font-black text-white uppercase tracking-widest">{label}</h4>
+            <p className="text-[10px] text-textMuted uppercase font-bold tracking-tight mt-0.5">{value.length} palavras mapeadas</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addTag())}
+          placeholder={placeholder || "Adicione uma palavra..."}
+          className="flex-1 bg-black/40 border border-white/5 rounded-2xl px-5 py-3 text-sm text-white focus:outline-none focus:border-primary/50"
+        />
+        <button
+          onClick={addTag}
+          className="p-3 bg-primary/10 hover:bg-primary/20 text-primary rounded-2xl border border-primary/20 transition-all"
+        >
+          <PlusCircle className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-2 pt-2">
+        {value.map((tag) => (
+          <span
+            key={tag}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-white/5 border border-white/10 text-white/70 group-hover:border-${color}-500/20 transition-all`}
+          >
+            {tag}
+            <button
+              onClick={() => removeTag(tag)}
+              className="hover:text-red-400 transition-colors"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {value.length === 0 && (
+          <span className="text-[10px] text-white/20 uppercase font-black italic">Nenhuma palavra adicionada</span>
+        )}
+      </div>
+    </div>
+  );
+});
+
+
+const ProfessionalModal = memo(({ show, onClose, onSave, editingItem, onDelete, form, setForm }) => {
+  if (!show || !form) return null;
+
+  return (
+    <Modal
+      title={editingItem ? "Editar Barbeiro" : "Novo Barbeiro"}
+      show={show}
+      onClose={onClose}
+      onSave={() => onSave(form)}
+    >
+      <div className="space-y-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">ID Único (Username)</label>
+            <input
+              type="text"
+              value={form.id}
+              disabled={!!editingItem}
+              onChange={(e) => setForm({ ...form, id: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="ex: joao_silva"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nome Completo</label>
+            <input
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="ex: João Silva"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Cargo / Função</label>
+            <select
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
+            >
+              <option value="barbeiro">Barbeiro</option>
+              <option value="cabeleireiro">Cabeleireiro</option>
+              <option value="especialista">Especialista</option>
+              <option value="master">Master Barber</option>
+            </select>
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status</label>
+            <div className="flex items-center gap-4 pt-2">
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, active: !form.active })}
+                className={`flex items-center gap-2 px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+              >
+                {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+                {form.active ? 'Ativo na Unidade' : 'Inativo / Folga'}
+              </button>
+              {editingItem && (
+                <button
+                  type="button"
+                  onClick={() => onDelete('prof', editingItem.id)}
+                  className="p-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition-all"
+                >
+                  <Trash2 className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-8 border-t border-white/5">
+          <KeywordEditor
+            label="Especialidades"
+            value={form.specialties || []}
+            onChange={(val) => setForm({ ...form, specialties: val })}
+            placeholder="Adicionar especialidade (ex: Degradê, Barba...)"
+            icon={Sparkles}
+            color="primary"
+          />
+        </div>
+
+        <div className="pt-8 border-t border-white/5">
+          <h4 className="text-xs font-black text-white uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
+            <Clock className="w-4 h-4 text-primary" /> Grade de Horários (Disponibilidade)
+          </h4>
+          <p className="text-[10px] text-textMuted italic mb-6">Defina os intervalos onde este barbeiro está disponível para agendamentos.</p>
+          <WorkingHoursEditor
+            value={form.working_hours}
+            onChange={(val) => setForm({ ...form, working_hours: val })}
+          />
+        </div>
+      </div>
+    </Modal>
+  );
+});
+
+const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }) => {
+  if (!show || !form) return null;
+
+  return (
+    <Modal
+      title={editingItem ? "Editar Serviço" : "Novo Serviço"}
+      show={show}
+      onClose={onClose}
+      onSave={() => onSave(form)}
+    >
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="md:col-span-2 space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nome do Serviço / Produto</label>
+          <input
+            type="text"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+            placeholder="ex: Corte de Cabelo (Degradê)"
+          />
+        </div>
+        <div className="md:col-span-2 space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Descrição</label>
+          <textarea
+            rows={2}
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+            placeholder="Breve descrição do que está incluso..."
+          />
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Preço Sugerido (R$)</label>
+          <div className="relative">
+            <span className="absolute left-6 top-1/2 -translate-y-1/2 text-textMuted font-bold">R$</span>
+            <input
+              type="number"
+              step="0.01"
+              value={form.price || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                  setForm({ ...form, price: val })
+                }
+              }}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl pl-14 pr-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="0.00"
+            />
+          </div>
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Duração Média (Minutos)</label>
+          <div className="relative">
+            <span className="absolute right-6 top-1/2 -translate-y-1/2 text-textMuted font-bold">min</span>
+            <input
+              type="number"
+              value={form.duration_min || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                setForm({ ...form, duration_min: val === '' ? '' : parseInt(val) })
+              }}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="30"
+            />
+          </div>
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Categoria</label>
+          <select
+            value={form.category}
+            onChange={(e) => setForm({ ...form, category: e.target.value })}
+            className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
+          >
+            <option value="serviço">Serviço de Barbearia</option>
+            <option value="produto">Produto p/ Venda</option>
+            <option value="combo">Combo / Pacote</option>
+          </select>
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status Visível</label>
+          <button
+            type="button"
+            onClick={() => setForm({ ...form, active: !form.active })}
+            className={`w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+          >
+            {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+            {form.active ? 'Disponível no Menu do Bot' : 'Oculto para Clientes'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+});
+
+const WorkingHoursEditor = memo(({ value, onChange }) => {
+  const days = [
+    { id: 'seg', label: 'Segunda' }, { id: 'ter', label: 'Terça' }, { id: 'qua', label: 'Quarta' },
+    { id: 'qui', label: 'Quinta' }, { id: 'sex', label: 'Sexta' }, { id: 'sab', label: 'Sábado' }, { id: 'dom', label: 'Domingo' }
+  ];
+
+  const addRange = (day) => {
+    const current = value[day] || [];
+    onChange({ ...value, [day]: [...current, "09:00-18:00"] });
+  };
+
+  const removeRange = (day, index) => {
+    const current = [...(value[day] || [])];
+    current.splice(index, 1);
+    onChange({ ...value, [day]: current });
+  };
+
+  const updateRange = (day, index, newVal) => {
+    const current = [...(value[day] || [])];
+    current[index] = newVal;
+    onChange({ ...value, [day]: current });
+  };
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+      {days.map(day => (
+        <div key={day.id} className="glass-panel p-4 rounded-2xl border border-white/5 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/50">{day.label}</span>
+            <button onClick={() => addRange(day.id)} className="p-1 hover:text-primary transition-colors"><PlusCircle className="w-4 h-4" /></button>
+          </div>
+          <div className="space-y-2">
+            {(value[day.id] || []).length === 0 ? (
+              <p className="text-[9px] text-red-400/50 uppercase font-bold italic">Fechado / Folga</p>
+            ) : (
+              value[day.id].map((range, idx) => (
+                <div key={idx} className="flex items-center gap-2 group">
+                  <input
+                    type="text"
+                    value={range}
+                    onChange={(e) => updateRange(day.id, idx, e.target.value)}
+                    className="bg-white/5 border border-white/5 rounded-lg px-2 py-1 text-[10px] text-white w-full focus:outline-none focus:border-primary/30"
+                    placeholder="09:00-18:00"
+                  />
+                  <button onClick={() => removeRange(day.id, idx)} className="text-white/20 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all">×</button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+});
+
+const tabs = [
+  { id: 'conexao', label: 'Conexão', icon: Smartphone },
+  { id: 'perfil', label: 'Perfil Empresa', icon: Building2 },
+  { id: 'gestao', label: 'Gestão Unidade', icon: Briefcase },
+  { id: 'personalidade', label: 'Personalidade', icon: Sparkles },
+  { id: 'localizacao', label: 'Localização', icon: MapPin },
+  { id: 'menu', label: 'Menu Digital', icon: ListTree },
+  { id: 'fluxos', label: 'Captação de leads', icon: UserPlus },
+  { id: 'inteligencia', label: 'Evolução IA', icon: Zap },
+  { id: 'ia', label: 'Inteligência Artificial', icon: Brain },
+  { id: 'mensagens', label: 'Respostas', icon: MessageSquare },
+];
+
+const updateDraftHelper = (setDraftSettings, category, keyPath, value) => {
+  setDraftSettings(prev => {
+    const next = JSON.parse(JSON.stringify(prev || {}));
+    const keys = keyPath.split('.');
+    if (!next[category]) next[category] = {};
+    let current = next[category];
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (!current[keys[i]]) current[keys[i]] = {};
+      current = current[keys[i]];
+    }
+    current[keys[keys.length - 1]] = value;
+    return next;
+  });
+};
+
+const getValue = (obj, path) => {
+  if (!obj) return null;
+  return path.split('.').reduce((acc, part) => acc && acc[part], obj);
+};
+
+const renderField = (category, keyPath, label, draftSettings, updateDraft, placeholder = "") => {
+  const val = getValue(draftSettings[category], keyPath) || '';
+  return (
+    <div className="space-y-2">
+      <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">{label}</label>
+      <input
+        type="text"
+        value={val}
+        onChange={(e) => updateDraft(category, keyPath, e.target.value)}
+        placeholder={placeholder}
+        className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-5 py-3 focus:outline-none focus:border-primary/50 text-white text-sm"
+      />
+    </div>
+  );
+};
+
+const renderTextArea = (category, keyPath, label, draftSettings, updateDraft, placeholder = "") => {
+  const val = getValue(draftSettings[category], keyPath) || '';
+  return (
+    <div className="space-y-2">
+      <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">{label}</label>
+      <textarea
+        value={val}
+        onChange={(e) => updateDraft(category, keyPath, e.target.value)}
+        placeholder={placeholder}
+        className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-5 py-3 focus:outline-none focus:border-primary/50 text-white text-sm min-h-[100px]"
+      />
+    </div>
+  );
+};
+
+
 export default function Settings() {
   const [settings, setSettings] = useState(null);
   const [draftSettings, setDraftSettings] = useState(null);
   const [activeTab, setActiveTab] = useState('conexao');
-  
+
   // ESTADOS DO FEEDBACK LOOP (NOVO)
   const [fallbacks, setFallbacks] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
   const [selectedFallbacks, setSelectedFallbacks] = useState([]);
   const [intelLoading, setIntelLoading] = useState(false);
-  const [intelCounts, setIntelCounts] = useState({ pending: 0, resolved_count: 0 });
-  const [activeIntentKey, setActiveIntentKey] = useState(null);
+  const [intelCounts, setIntelCounts] = useState({ pending: 0, resolved: 0 });
+
+  // GESTÃO (NOVO)
+  const [professionals, setProfessionals] = useState([]);
+  const [dbServices, setDbServices] = useState([]);
+  const [gestaoSubTab, setGestaoSubTab] = useState('equipe');
+  const [isGestaoLoading, setIsGestaoLoading] = useState(false);
+
+  // MODAIS E FORMULÁRIOS (NOVO - ESTADO NO PAI PARA ESTABILIDADE)
+  const [showProfModal, setShowProfModal] = useState(false);
+  const [showServiceModal, setShowServiceModal] = useState(false);
+  const [editingItem, setEditingItem] = useState(null);
+  const [profForm, setProfForm] = useState(null);
+  const [serviceForm, setServiceForm] = useState(null);
+
   const [savingStatus, setSavingStatus] = useState({}); // { 'category': 'saving' | 'saved' | 'error' }
   const [openAccordion, setOpenAccordion] = useState(null);
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState(null);
   const [containerStatus, setContainerStatus] = useState(null);
   const [botStatus, setBotStatus] = useState(null);
+  const [activeIntentKey, setActiveIntentKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [controlLoading, setControlLoading] = useState(null); // 'start', 'stop', 'restart'
   const [systemMessage, setSystemMessage] = useState(null);
   const [analysisContext, setAnalysisContext] = useState('');
 
   // Busca configurações do bot
-  const fetchSettings = () => {
+  const fetchSettings = useCallback(() => {
     fetchWithAuth(`${API_URL}/api/settings`)
       .then(r => r.json())
-      .then(d => { 
-        setSettings(d); 
-        setDraftSettings(JSON.parse(JSON.stringify(d))); 
-        
-        // Inicializa o texto do JSON editor se existir
+      .then(d => {
+        setSettings(d);
+        setDraftSettings(JSON.parse(JSON.stringify(d)));
+
         if (d.ai?.provider_config) {
           setJsonText(JSON.stringify(d.ai.provider_config, null, 2));
         }
-        
-        setLoading(false); 
+
+        setLoading(false);
       })
       .catch(e => { console.error(e); setLoading(false); });
-  };
+  }, []);
 
-  // Busca status de conexão do bot
-  const fetchBotStatus = () => {
+  const fetchBotStatus = useCallback(() => {
     fetchWithAuth(`${API_URL}/api/bot/status`)
       .then(r => r.json())
       .then(d => setBotStatus(d))
       .catch(e => console.error(e));
-  };
+  }, []);
 
-  // Busca status do container docker
-  const fetchContainerStatus = () => {
+  const fetchContainerStatus = useCallback(() => {
     fetchWithAuth(`${API_URL}/api/bot/container-status`)
       .then(r => r.json())
       .then(d => setContainerStatus(d))
       .catch(e => console.error(e));
-  };
+  }, []);
 
-  const handleContainerControl = async (action) => {
+  const handleContainerControl = useCallback(async (action) => {
     if (!window.confirm(`Tem certeza que deseja ${action === 'stop' ? 'DESLIGAR' : action === 'restart' ? 'REINICIAR' : 'LIGAR'} o serviço do Bot?`)) return;
-    
+
     setControlLoading(action);
     try {
       const res = await fetchWithAuth(`${API_URL}/api/bot/control`, {
@@ -84,9 +525,8 @@ export default function Settings() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action })
       });
-      
+
       if (res.ok) {
-        // Aguarda um pouco para o docker processar
         setTimeout(() => {
           fetchContainerStatus();
           fetchBotStatus();
@@ -101,13 +541,13 @@ export default function Settings() {
       console.error(e);
       setControlLoading(null);
     }
-  };
+  }, [fetchBotStatus, fetchContainerStatus]);
 
   useEffect(() => {
     fetchSettings();
     fetchBotStatus();
     fetchContainerStatus();
-    
+
     // Polling para o status do bot e container
     const interval = setInterval(() => {
       fetchBotStatus();
@@ -123,20 +563,20 @@ export default function Settings() {
     }
   }, [activeTab]);
 
-  const fetchIntelligence = async () => {
+  const fetchIntelligence = useCallback(async () => {
     setIntelLoading(true);
     try {
       const [fRes, sRes] = await Promise.all([
         fetchWithAuth(`${API_URL}/api/intelligence/fallbacks?resolved=false`),
         fetchWithAuth(`${API_URL}/api/intelligence/suggestions`)
       ]);
-      
+
       if (fRes.ok) {
         const data = await fRes.json();
         setFallbacks(data.fallbacks);
         setIntelCounts(data.counts);
       }
-      
+
       if (sRes.ok) {
         const data = await sRes.json();
         setSuggestions(data.suggestions);
@@ -145,16 +585,37 @@ export default function Settings() {
       console.error('Erro ao buscar inteligência:', e);
     }
     setIntelLoading(false);
-  };
+  }, []);
 
-  const handleAnalyzeFallbacks = async () => {
+  const fetchProfessionals = useCallback(async () => {
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/professionals`);
+      if (res.ok) setProfessionals(await res.json());
+    } catch (e) { console.error('Erro ao buscar profissionais:', e); }
+  }, []);
+
+  const fetchServices = useCallback(async () => {
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/services`);
+      if (res.ok) setDbServices(await res.json());
+    } catch (e) { console.error('Erro ao buscar serviços:', e); }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'gestao') {
+      setIsGestaoLoading(true);
+      Promise.all([fetchProfessionals(), fetchServices()]).finally(() => setIsGestaoLoading(false));
+    }
+  }, [activeTab]);
+
+  const handleAnalyzeFallbacks = useCallback(async () => {
     if (selectedFallbacks.length === 0) return;
     setIntelLoading(true);
     try {
       const res = await fetchWithAuth(`${API_URL}/api/intelligence/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           fallback_ids: selectedFallbacks,
           custom_context: analysisContext
         })
@@ -168,22 +629,22 @@ export default function Settings() {
       setSystemMessage({ type: 'error', text: 'Falha ao analisar fallbacks' });
     }
     setIntelLoading(false);
-  };
+  }, [selectedFallbacks, analysisContext, fetchIntelligence]);
 
-  const handleApplySuggestion = async (id) => {
+  const handleApplySuggestion = useCallback(async (id) => {
     try {
       const res = await fetchWithAuth(`${API_URL}/api/intelligence/apply/${id}`, { method: 'POST' });
       if (res.ok) {
         setSystemMessage({ type: 'success', text: 'Sugestão aplicada e bot atualizado!' });
         fetchIntelligence();
-        fetchSettings(); // Atualiza os gatilhos no draft
+        fetchSettings();
       }
     } catch (e) {
       console.error(e);
     }
-  };
+  }, [fetchIntelligence, fetchSettings]);
 
-  const handleDismissSuggestion = async (id) => {
+  const handleDismissSuggestion = useCallback(async (id) => {
     try {
       const res = await fetchWithAuth(`${API_URL}/api/intelligence/dismiss/${id}`, { method: 'POST' });
       if (res.ok) {
@@ -192,14 +653,12 @@ export default function Settings() {
     } catch (e) {
       console.error(e);
     }
-  };
+  }, [fetchIntelligence]);
 
-  const handleSaveSection = async (category) => {
+  const handleSaveSection = useCallback(async (category) => {
     setSavingStatus(prev => ({ ...prev, [category]: 'saving' }));
 
     try {
-      // No nosso backend, cada categoria tem múltiplas chaves. 
-      // Vamos salvar todas as chaves da categoria que mudaram.
       const keys = Object.keys(draftSettings[category]);
       const promises = keys.map(key => {
         const value = draftSettings[category][key];
@@ -211,18 +670,14 @@ export default function Settings() {
       });
 
       const results = await Promise.all(promises);
-      const allOk = results.every(res => res.ok);
-      
-      if (allOk) {
+      if (results.every(res => res.ok)) {
         setSavingStatus(prev => ({ ...prev, [category]: 'saved' }));
         setSettings(JSON.parse(JSON.stringify(draftSettings)));
-        setTimeout(() => {
-          setSavingStatus(prev => {
-            const next = { ...prev };
-            delete next[category];
-            return next;
-          });
-        }, 3000);
+        setTimeout(() => setSavingStatus(prev => {
+          const next = { ...prev };
+          delete next[category];
+          return next;
+        }), 3000);
       } else {
         setSavingStatus(prev => ({ ...prev, [category]: 'error' }));
       }
@@ -230,31 +685,118 @@ export default function Settings() {
       console.error(e);
       setSavingStatus(prev => ({ ...prev, [category]: 'error' }));
     }
-  };
+  }, [draftSettings]);
 
-  const updateDraft = (category, keyPath, value) => {
-    setDraftSettings(prev => {
-      const next = JSON.parse(JSON.stringify(prev || {})); // Deep copy para evitar mutação
-      const keys = keyPath.split('.');
-      
-      // Inicializa a categoria se não existir
-      if (!next[category]) next[category] = {};
-      let current = next[category];
-      
-      for (let i = 0; i < keys.length - 1; i++) {
-        if (!current[keys[i]]) current[keys[i]] = {};
-        current = current[keys[i]];
+  // CRUD GESTÃO
+  const handleOpenProfModal = useCallback((prof = null) => {
+    setEditingItem(prof);
+    setProfForm(prof ? JSON.parse(JSON.stringify(prof)) : {
+      id: '', name: '', role: 'barbeiro', specialties: [], active: true,
+      working_hours: {
+        seg: ["09:00-12:00", "13:00-19:00"], ter: ["09:00-12:00", "13:00-19:00"],
+        qua: ["09:00-12:00", "13:00-19:00"], qui: ["09:00-12:00", "13:00-19:00"],
+        sex: ["09:00-12:00", "13:00-20:00"], sab: ["09:00-12:00", "13:00-18:00"], dom: []
       }
-      
-      current[keys[keys.length - 1]] = value;
-      return next;
     });
-  };
+    setShowProfModal(true);
+  }, []);
 
-  const getValue = (obj, path) => {
-    if (!obj) return undefined;
-    return path.split('.').reduce((acc, part) => acc && acc[part], obj);
-  };
+  const handleCloseProfModal = useCallback(() => {
+    setShowProfModal(false);
+    setEditingItem(null);
+    setProfForm(null);
+  }, []);
+
+  const handleSaveProfessional = useCallback(async () => {
+    if (!profForm) return;
+    setIsGestaoLoading(true);
+    try {
+      const isEdit = !!editingItem;
+      const url = isEdit ? `${API_URL}/api/professionals/${editingItem.id}` : `${API_URL}/api/professionals`;
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await fetchWithAuth(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profForm)
+      });
+
+      if (res.ok) {
+        setShowProfModal(false);
+        fetchProfessionals();
+        setSystemMessage({ type: 'success', text: isEdit ? 'Perfil atualizado!' : 'Barbeiro adicionado!' });
+      } else {
+        const err = await res.json();
+        setSystemMessage({ type: 'error', text: err.error || 'Falha ao salvar' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão' });
+    }
+    setIsGestaoLoading(false);
+  }, [profForm, editingItem, fetchProfessionals]);
+
+  const handleOpenServiceModal = useCallback((service = null) => {
+    setEditingItem(service);
+    setServiceForm(service ? JSON.parse(JSON.stringify(service)) : {
+      name: '', description: '', price: 0, duration_min: 30, category: 'serviço', active: true
+    });
+    setShowServiceModal(true);
+  }, []);
+
+  const handleCloseServiceModal = useCallback(() => {
+    setShowServiceModal(false);
+    setEditingItem(null);
+    setServiceForm(null);
+  }, []);
+
+  const handleSaveService = useCallback(async () => {
+    if (!serviceForm) return;
+    setIsGestaoLoading(true);
+    try {
+      const isEdit = !!editingItem;
+      const url = isEdit ? `${API_URL}/api/services/${editingItem.id}` : `${API_URL}/api/services`;
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await fetchWithAuth(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(serviceForm)
+      });
+
+      if (res.ok) {
+        setShowServiceModal(false);
+        fetchServices();
+        setSystemMessage({ type: 'success', text: isEdit ? 'Serviço atualizado!' : 'Serviço adicionado!' });
+      } else {
+        const err = await res.json();
+        setSystemMessage({ type: 'error', text: err.error || 'Falha ao salvar' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão' });
+    }
+    setIsGestaoLoading(false);
+  }, [serviceForm, editingItem, fetchServices]);
+
+  const handleDeleteItem = useCallback(async (type, id) => {
+    if (!window.confirm(`Tem certeza que deseja excluir este ${type === 'prof' ? 'barbeiro' : 'serviço'}? Esta ação é irreversível.`)) return;
+
+    setIsGestaoLoading(true);
+    try {
+      const url = `${API_URL}/api/${type === 'prof' ? 'professionals' : 'services'}/${id}`;
+      const res = await fetchWithAuth(url, { method: 'DELETE' });
+      if (res.ok) {
+        type === 'prof' ? fetchProfessionals() : fetchServices();
+        setSystemMessage({ type: 'success', text: 'Excluído com sucesso!' });
+      }
+    } catch (e) { console.error(e); }
+    setIsGestaoLoading(false);
+  }, [fetchProfessionals, fetchServices]);
+
+  const updateDraft = useCallback((category, keyPath, value) => {
+    updateDraftHelper(setDraftSettings, category, keyPath, value);
+  }, []);
 
   if (loading) return (
     <div className="flex items-center justify-center h-64">
@@ -265,127 +807,8 @@ export default function Settings() {
     </div>
   );
 
-  const renderField = (category, keyPath, label, placeholder) => {
-    const value = getValue(draftSettings[category], keyPath) || '';
-    return (
-      <div key={keyPath} className="space-y-2">
-        <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">{label || keyPath.split('.').pop().replace(/_/g, ' ')}</label>
-        <input 
-            type="text" 
-            value={value} 
-            onChange={(e) => updateDraft(category, keyPath, e.target.value)}
-            placeholder={placeholder || `Digite...`}
-            className="w-full bg-white/5 border border-white/5 rounded-2xl px-4 py-3 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20 transition-all text-white placeholder:text-white/10"
-        />
-      </div>
-    );
-  };
 
-  // Componente para editar listas de palavras-chave (Tags)
-  const KeywordEditor = ({ value, onChange, label, placeholder, icon: Icon, color = "primary" }) => {
-    const [inputValue, setInputValue] = useState("");
 
-    const addTag = () => {
-      const tag = inputValue.trim().toLowerCase();
-      if (tag && !value.includes(tag)) {
-        onChange([...value, tag]);
-        setInputValue("");
-      }
-    };
-
-    const removeTag = (tagToRemove) => {
-      onChange(value.filter(t => t !== tagToRemove));
-    };
-
-    return (
-      <div className="space-y-4 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5 group hover:border-white/10 transition-all">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className={`p-2.5 rounded-2xl bg-${color}-500/10 text-${color}-400 border border-${color}-500/20`}>
-              {Icon && <Icon className="w-5 h-5" />}
-            </div>
-            <div>
-              <h4 className="text-sm font-black text-white uppercase tracking-widest">{label}</h4>
-              <p className="text-[10px] text-textMuted uppercase font-bold tracking-tight mt-0.5">{value.length} palavras mapeadas</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addTag())}
-            placeholder={placeholder || "Adicione uma palavra..."}
-            className="flex-1 bg-black/40 border border-white/5 rounded-2xl px-5 py-3 text-sm text-white focus:outline-none focus:border-primary/50"
-          />
-          <button
-            onClick={addTag}
-            className="p-3 bg-primary/10 hover:bg-primary/20 text-primary rounded-2xl border border-primary/20 transition-all"
-          >
-            <PlusCircle className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-2 pt-2">
-          {value.map((tag) => (
-            <span
-              key={tag}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-white/5 border border-white/10 text-white/70 group-hover:border-${color}-500/20 transition-all`}
-            >
-              {tag}
-              <button 
-                onClick={() => removeTag(tag)}
-                className="hover:text-red-400 transition-colors"
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {value.length === 0 && (
-            <span className="text-[10px] text-white/20 uppercase font-black italic">Nenhuma palavra adicionada</span>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const SaveButton = ({ category }) => {
-    const status = savingStatus[category];
-    const isDirty = JSON.stringify(settings?.[category]) !== JSON.stringify(draftSettings?.[category]);
-
-    return (
-      <button
-        onClick={() => handleSaveSection(category)}
-        disabled={!isDirty || status === 'saving'}
-        className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold transition-all shadow-lg ${
-          status === 'saved' ? 'bg-emerald-500 text-white' :
-          status === 'error' ? 'bg-red-500 text-white' :
-          isDirty ? 'bg-primary text-secondary hover:scale-105 active:scale-95' : 'bg-white/5 text-textMuted cursor-not-allowed'
-        }`}
-      >
-        {status === 'saving' ? <RefreshCw className="w-4 h-4 animate-spin" /> : 
-         status === 'saved' ? <CheckCircle2 className="w-4 h-4" /> : 
-         status === 'error' ? <AlertCircle className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-        {status === 'saving' ? 'Salvando...' : 
-         status === 'saved' ? 'Salvo com Sucesso!' : 
-         status === 'error' ? 'Erro ao Salvar' : 'Salvar Alterações'}
-      </button>
-    );
-  };
-
-  const tabs = [
-    { id: 'conexao', label: 'Conexão', icon: Smartphone },
-    { id: 'perfil', label: 'Perfil Empresa', icon: Building2 },
-    { id: 'localizacao', label: 'Localização', icon: MapPin },
-    { id: 'menu', label: 'Menu Digital', icon: ListTree },
-    { id: 'personalidade', label: 'Personalidade', icon: Sparkles },
-    { id: 'fluxos', label: 'Captação de leads', icon: UserPlus },
-    { id: 'inteligencia', label: 'Evolução IA', icon: Zap },
-    { id: 'ia', label: 'Inteligência Artificial', icon: Brain },
-    { id: 'mensagens', label: 'Respostas', icon: MessageSquare },
-  ];
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -402,11 +825,10 @@ export default function Settings() {
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-medium transition-all ${
-              activeTab === tab.id 
-                ? 'bg-primary text-secondary shadow-lg shadow-primary/20' 
-                : 'text-textMuted hover:text-white hover:bg-white/5'
-            }`}
+            className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-medium transition-all ${activeTab === tab.id
+              ? 'bg-primary text-secondary shadow-lg shadow-primary/20'
+              : 'text-textMuted hover:text-white hover:bg-white/5'
+              }`}
           >
             <tab.icon className="w-4 h-4" />
             {tab.label}
@@ -415,7 +837,7 @@ export default function Settings() {
       </div>
 
       <div className="grid grid-cols-1 gap-8">
-        
+
         {/* ABA: CONEXÃO (QR CODE) */}
         {activeTab === 'conexao' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -423,14 +845,13 @@ export default function Settings() {
               <div className="space-y-2">
                 <h2 className="text-2xl font-bold text-white">Status da Conexão</h2>
                 <div className="flex items-center justify-center gap-2">
-                  <div className={`w-3 h-3 rounded-full animate-pulse ${
-                    botStatus?.status === 'online' ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' : 
+                  <div className={`w-3 h-3 rounded-full animate-pulse ${botStatus?.status === 'online' ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' :
                     botStatus?.status === 'waiting_qr' ? 'bg-amber-500 shadow-[0_0_10px_#f59e0b]' : 'bg-red-500'
-                  }`} />
+                    }`} />
                   <span className="text-textMuted uppercase text-xs font-bold tracking-widest">
-                    {botStatus?.status === 'online' ? 'Conectado' : 
-                     botStatus?.status === 'waiting_qr' ? 'Aguardando QR Code' : 
-                     (botStatus && botStatus.status !== 'offline') ? 'Conectado' : 'Desconectado'}
+                    {botStatus?.status === 'online' ? 'Conectado' :
+                      botStatus?.status === 'waiting_qr' ? 'Aguardando QR Code' :
+                        (botStatus && botStatus.status !== 'offline') ? 'Conectado' : 'Desconectado'}
                   </span>
                 </div>
               </div>
@@ -458,84 +879,81 @@ export default function Settings() {
 
               {(!botStatus || botStatus.status === 'offline') && (
                 <div className="py-12 flex flex-col items-center gap-4">
-                   <RefreshCw className="w-12 h-12 text-white/10 animate-spin" />
-                   <p className="text-textMuted">Iniciando serviço do bot...</p>
+                  <RefreshCw className="w-12 h-12 text-white/10 animate-spin" />
+                  <p className="text-textMuted">Iniciando serviço do bot...</p>
                 </div>
               )}
             </div>
 
             <div className="space-y-6">
-               <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-4">
-                  <h3 className="text-lg font-semibold text-white">Instruções de Conexão</h3>
-                  <ul className="space-y-3 text-sm text-textMuted">
-                    <li className="flex gap-3">
-                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs text-white">1</span>
-                      Abra o WhatsApp no seu celular principal.
-                    </li>
-                    <li className="flex gap-3">
-                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs text-white">2</span>
-                      Toque em **Menu** ou **Configurações** e selecione **Aparelhos Conectados**.
-                    </li>
-                    <li className="flex gap-3">
-                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs text-white">3</span>
-                      Aponte a câmera do seu celular para este painel para escanear o QR Code.
-                    </li>
-                  </ul>
-               </div>
+              <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-4">
+                <h3 className="text-lg font-semibold text-white">Instruções de Conexão</h3>
+                <ul className="space-y-3 text-sm text-textMuted">
+                  <li className="flex gap-3">
+                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs text-white">1</span>
+                    Abra o WhatsApp no seu celular principal.
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs text-white">2</span>
+                    Toque em **Menu** ou **Configurações** e selecione **Aparelhos Conectados**.
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs text-white">3</span>
+                    Aponte a câmera do seu celular para este painel para escanear o QR Code.
+                  </li>
+                </ul>
+              </div>
 
-               {/* CONTROLE DO CONTAINER */}
-               <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6">
-                  <div className="space-y-2">
-                    <h3 className="text-lg font-semibold text-white">Gerenciamento do Serviço</h3>
-                    <p className="text-xs text-textMuted uppercase font-bold tracking-widest flex items-center gap-2">
-                      Status do Container: 
-                      <span className={containerStatus?.running ? "text-emerald-400" : "text-red-400"}>
-                        {containerStatus?.status === 'running' ? 'Executando' : 
-                         containerStatus?.status === 'exited' ? 'Parado' : 
-                         containerStatus?.status === 'not_found' ? 'Não Encontrado' : (containerStatus?.status || 'Carregando...')}
-                      </span>
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3">
-                    <button
-                      onClick={() => handleContainerControl('start')}
-                      disabled={containerStatus?.running || controlLoading}
-                      className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${
-                        containerStatus?.running ? 'bg-white/5 border-white/5 opacity-50 cursor-not-allowed' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
-                      }`}
-                    >
-                      <Zap className={`w-5 h-5 ${controlLoading === 'start' ? 'animate-bounce' : ''}`} />
-                      <span className="text-[10px] font-bold uppercase">Ligar</span>
-                    </button>
-
-                    <button
-                      onClick={() => handleContainerControl('stop')}
-                      disabled={!containerStatus?.running || controlLoading}
-                      className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${
-                        !containerStatus?.running ? 'bg-white/5 border-white/5 opacity-50 cursor-not-allowed' : 'bg-red-500/10 border-red-500/30 text-red-400 hover:bg-red-500/20'
-                      }`}
-                    >
-                      <AlertCircle className={`w-5 h-5 ${controlLoading === 'stop' ? 'animate-pulse' : ''}`} />
-                      <span className="text-[10px] font-bold uppercase">Desligar</span>
-                    </button>
-
-                    <button
-                      onClick={() => handleContainerControl('restart')}
-                      disabled={!containerStatus?.running || controlLoading}
-                      className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${
-                        !containerStatus?.running ? 'bg-white/5 border-white/5 opacity-50 cursor-not-allowed' : 'bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20'
-                      }`}
-                    >
-                      <RefreshCw className={`w-5 h-5 ${controlLoading === 'restart' ? 'animate-spin' : ''}`} />
-                      <span className="text-[10px] font-bold uppercase">Reiniciar</span>
-                    </button>
-                  </div>
-                  
-                  <p className="text-[10px] text-textMuted leading-relaxed">
-                    ⚠️ **Atenção:** Desligar o container interrompe todos os fluxos de IA e atendimento automático imediatamente. Use com cautela.
+              {/* CONTROLE DO CONTAINER */}
+              <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6">
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold text-white">Gerenciamento do Serviço</h3>
+                  <p className="text-xs text-textMuted uppercase font-bold tracking-widest flex items-center gap-2">
+                    Status do Container:
+                    <span className={containerStatus?.running ? "text-emerald-400" : "text-red-400"}>
+                      {containerStatus?.status === 'running' ? 'Executando' :
+                        containerStatus?.status === 'exited' ? 'Parado' :
+                          containerStatus?.status === 'not_found' ? 'Não Encontrado' : (containerStatus?.status || 'Carregando...')}
+                    </span>
                   </p>
-               </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <button
+                    onClick={() => handleContainerControl('start')}
+                    disabled={containerStatus?.running || controlLoading}
+                    className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${containerStatus?.running ? 'bg-white/5 border-white/5 opacity-50 cursor-not-allowed' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+                      }`}
+                  >
+                    <Zap className={`w-5 h-5 ${controlLoading === 'start' ? 'animate-bounce' : ''}`} />
+                    <span className="text-[10px] font-bold uppercase">Ligar</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleContainerControl('stop')}
+                    disabled={!containerStatus?.running || controlLoading}
+                    className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${!containerStatus?.running ? 'bg-white/5 border-white/5 opacity-50 cursor-not-allowed' : 'bg-red-500/10 border-red-500/30 text-red-400 hover:bg-red-500/20'
+                      }`}
+                  >
+                    <AlertCircle className={`w-5 h-5 ${controlLoading === 'stop' ? 'animate-pulse' : ''}`} />
+                    <span className="text-[10px] font-bold uppercase">Desligar</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleContainerControl('restart')}
+                    disabled={!containerStatus?.running || controlLoading}
+                    className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${!containerStatus?.running ? 'bg-white/5 border-white/5 opacity-50 cursor-not-allowed' : 'bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20'
+                      }`}
+                  >
+                    <RefreshCw className={`w-5 h-5 ${controlLoading === 'restart' ? 'animate-spin' : ''}`} />
+                    <span className="text-[10px] font-bold uppercase">Reiniciar</span>
+                  </button>
+                </div>
+
+                <p className="text-[10px] text-textMuted leading-relaxed">
+                  ⚠️ **Atenção:** Desligar o container interrompe todos os fluxos de IA e atendimento automático imediatamente. Use com cautela.
+                </p>
+              </div>
             </div>
           </div>
         )}
@@ -543,77 +961,114 @@ export default function Settings() {
         {/* ABA: PERFIL EMPRESA */}
         {activeTab === 'perfil' && draftSettings?.company?.empresa && (
           <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-8 animate-in fade-in duration-500">
-             <div className="flex justify-between items-end border-b border-white/5 pb-6">
-                <div>
-                  <h3 className="text-xl font-semibold text-white">Identidade Corporativa</h3>
-                  <p className="text-textMuted text-sm">Esses dados serão usados pelo bot para se apresentar aos clientes.</p>
-                </div>
-                <SaveButton category="company" />
-             </div>
-             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {renderField('company', 'empresa.nome', 'Nome da Empresa')}
-                {renderField('company', 'empresa.telefone_atendimento', 'Telefone de Atendimento', 'Ex: 5541999999999')}
-                {renderField('company', 'empresa.segmento', 'Segmento de Atuação')}
-                {renderField('company', 'empresa.site', 'Site Oficial')}
-                {renderField('company', 'empresa.email', 'E-mail de Contato')}
-                {renderField('company', 'empresa.tempo_resposta', 'Tempo de Resposta')}
-                
-                {renderField('company', 'empresa.instagram', 'Instagram (@usuario)')}
-                {renderField('company', 'empresa.linkedin', 'LinkedIn')}
-                {renderField('company', 'empresa.github', 'GitHub')}
-                
-                <div className="md:col-span-2 lg:col-span-3 space-y-2">
-                  <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">Formas de Pagamento (Separadas por vírgula)</label>
-                  <input 
-                      type="text" 
-                      value={Array.isArray(draftSettings.company.empresa.formas_pagamento) ? draftSettings.company.empresa.formas_pagamento.join(', ') : draftSettings.company.empresa.formas_pagamento || ''} 
-                      onChange={(e) => updateDraft('company', 'empresa.formas_pagamento', e.target.value.split(',').map(s => s.trim()))}
-                      placeholder="Pix, Cartão, Boleto..."
-                      className="w-full bg-white/5 border border-white/5 rounded-2xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white shadow-inner"
+            <div className="flex justify-between items-end border-b border-white/5 pb-6">
+              <div>
+                <h3 className="text-xl font-semibold text-white">Identidade Corporativa</h3>
+                <p className="text-textMuted text-sm">Esses dados serão usados pelo bot para se apresentar aos clientes.</p>
+              </div>
+              <SaveButton category="company" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+            </div>
+            <div className="flex flex-col md:flex-row gap-8 items-start">
+              {/* UPLOAD DE LOGO */}
+              <div className="w-full md:w-48 space-y-3">
+                <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Logo do Dashboard</label>
+                <div className="relative group aspect-square rounded-2xl overflow-hidden bg-white/5 border border-white/10 hover:border-primary/50 transition-all">
+                  <img 
+                    src={draftSettings.company.empresa.newLogoBase64 || (draftSettings.company.empresa.dash_logo_url ? `${API_URL.replace('/api', '')}${draftSettings.company.empresa.dash_logo_url}` : "/logo-full.png")} 
+                    className="w-full h-full object-contain p-4"
+                    alt="Logo"
                   />
+                  <label className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center cursor-pointer transition-opacity text-white text-[10px] font-bold uppercase tracking-tighter gap-1">
+                    <Upload size={20} />
+                    Alterar Logo
+                    <input 
+                      type="file" 
+                      className="hidden" 
+                      accept="image/*" 
+                      onChange={(e) => {
+                        const file = e.target.files[0];
+                        if (file) {
+                          const reader = new FileReader();
+                          reader.onloadend = () => {
+                            updateDraft('company', 'empresa.newLogoBase64', reader.result);
+                          };
+                          reader.readAsDataURL(file);
+                        }
+                      }} 
+                    />
+                  </label>
                 </div>
-             </div>
+                <p className="text-[9px] text-textMuted text-center italic">SVG ou PNG transparente recomendado (Máx 500kb)</p>
+              </div>
 
-             <div className="pt-8 border-t border-white/5 space-y-6">
-                <div>
-                  <h3 className="text-xl font-semibold text-white">Identidade do Bot</h3>
-                  <p className="text-textMuted text-sm">Configure como o bot se comporta nas conversas.</p>
+              <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-6 w-full">
+                {renderField('company', 'empresa.nome', 'Nome da Empresa', draftSettings, updateDraft)}
+                {renderField('company', 'empresa.telefone_atendimento', 'Telefone de Atendimento', draftSettings, updateDraft, 'Ex: 5541999999999')}
+                {renderField('company', 'empresa.segmento', 'Segmento de Atuação', draftSettings, updateDraft)}
+                {renderField('company', 'empresa.site', 'Site Oficial', draftSettings, updateDraft)}
+                {renderField('company', 'empresa.email', 'E-mail de Contato', draftSettings, updateDraft)}
+                {renderField('company', 'empresa.tempo_resposta', 'Tempo de Resposta', draftSettings, updateDraft)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              {renderField('company', 'empresa.instagram', 'Instagram (@usuario)', draftSettings, updateDraft)}
+
+              {renderField('company', 'empresa.linkedin', 'LinkedIn', draftSettings, updateDraft)}
+              {renderField('company', 'empresa.github', 'GitHub', draftSettings, updateDraft)}
+
+              <div className="md:col-span-2 lg:col-span-3 space-y-2">
+                <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">Formas de Pagamento (Separadas por vírgula)</label>
+                <input
+                  type="text"
+                  value={Array.isArray(draftSettings.company.empresa.formas_pagamento) ? draftSettings.company.empresa.formas_pagamento.join(', ') : draftSettings.company.empresa.formas_pagamento || ''}
+                  onChange={(e) => updateDraft('company', 'empresa.formas_pagamento', e.target.value.split(',').map(s => s.trim()))}
+                  placeholder="Pix, Cartão, Boleto..."
+                  className="w-full bg-white/5 border border-white/5 rounded-2xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white shadow-inner"
+                />
+              </div>
+            </div>
+
+            <div className="pt-8 border-t border-white/5 space-y-6">
+              <div>
+                <h3 className="text-xl font-semibold text-white">Identidade do Bot</h3>
+                <p className="text-textMuted text-sm">Configure como o bot se comporta nas conversas.</p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                {renderField('company', 'bot.nome', 'Nome do Bot', draftSettings, updateDraft)}
+                {renderField('company', 'bot.tom_de_voz', 'Tom de Voz', draftSettings, updateDraft)}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">Usar Emojis</label>
+                  <select
+                    value={getValue(draftSettings['company'], 'bot.usar_emojis') ? 'true' : 'false'}
+                    onChange={(e) => updateDraft('company', 'bot.usar_emojis', e.target.value === 'true')}
+                    className="w-full bg-white/5 border border-white/5 rounded-2xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white"
+                  >
+                    <option value="true" className="bg-secondary">Sim, usar emojis</option>
+                    <option value="false" className="bg-secondary">Não</option>
+                  </select>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                  {renderField('company', 'bot.nome', 'Nome do Bot')}
-                  {renderField('company', 'bot.tom_de_voz', 'Tom de Voz')}
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">Usar Emojis</label>
-                    <select 
-                      value={getValue(draftSettings['company'], 'bot.usar_emojis') ? 'true' : 'false'}
-                      onChange={(e) => updateDraft('company', 'bot.usar_emojis', e.target.value === 'true')}
-                      className="w-full bg-white/5 border border-white/5 rounded-2xl px-4 py-3 focus:outline-none focus:border-primary/50 text-white"
-                    >
-                      <option value="true" className="bg-secondary">Sim, usar emojis</option>
-                      <option value="false" className="bg-secondary">Não</option>
-                    </select>
-                  </div>
-                </div>
-             </div>
+              </div>
+            </div>
           </div>
         )}
 
         {/* ABA: LOCALIZAÇÃO */}
         {activeTab === 'localizacao' && draftSettings?.company?.empresa && (
           <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-8 animate-in fade-in duration-500">
-             <div className="flex justify-between items-end border-b border-white/5 pb-6">
-                <div>
-                  <h3 className="text-xl font-semibold text-white">Onde estamos</h3>
-                  <p className="text-textMuted text-sm">Informações exibidas na opção 5 do menu.</p>
-                </div>
-                <SaveButton category="company" />
-             </div>
-             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {renderField('company', 'empresa.endereco_completo', 'Endereço Completo')}
-                {renderField('company', 'empresa.maps_link', 'Link do Google Maps')}
-                {renderField('company', 'empresa.horario_funcionamento', 'Horário Comercial')}
-                {renderField('company', 'empresa.horario_suporte', 'Suporte Técnico')}
-             </div>
+            <div className="flex justify-between items-end border-b border-white/5 pb-6">
+              <div>
+                <h3 className="text-xl font-semibold text-white">Onde estamos</h3>
+                <p className="text-textMuted text-sm">Informações exibidas na opção 5 do menu.</p>
+              </div>
+              <SaveButton category="company" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              {renderField('company', 'empresa.endereco_completo', 'Endereço Completo', draftSettings, updateDraft)}
+              {renderField('company', 'empresa.maps_link', 'Link do Google Maps', draftSettings, updateDraft)}
+              {renderField('company', 'empresa.horario_funcionamento', 'Horário Comercial', draftSettings, updateDraft)}
+              {renderField('company', 'empresa.horario_suporte', 'Suporte Técnico', draftSettings, updateDraft)}
+            </div>
           </div>
         )}
 
@@ -629,16 +1084,16 @@ export default function Settings() {
                 : [];
           return menuArr.length > 0;
         })() && (
-          <div className="space-y-6 animate-in fade-in duration-500">
-             <div className="glass-panel p-8 rounded-3xl border border-white/5 flex justify-between items-end">
+            <div className="space-y-6 animate-in fade-in duration-500">
+              <div className="glass-panel p-8 rounded-3xl border border-white/5 flex justify-between items-end">
                 <div>
                   <h3 className="text-xl font-semibold text-white">Estrutura do Menu WhatsApp</h3>
                   <p className="text-textMuted text-sm">Personalize os títulos e as respostas detalhadas das opções.</p>
                 </div>
-                <SaveButton category="menu" />
-             </div>
-             
-             <div className="grid grid-cols-1 gap-4">
+                <SaveButton category="menu" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4">
                 {(() => {
                   const menuArr = Array.isArray(draftSettings.menu.principal)
                     ? draftSettings.menu.principal
@@ -649,12 +1104,11 @@ export default function Settings() {
                         : [];
                   return menuArr;
                 })().map((item, index) => (
-                  <div key={index} 
-                    className={`glass-panel rounded-2xl border transition-all duration-300 overflow-hidden ${
-                      openAccordion === index ? 'border-primary/30 ring-1 ring-primary/10' : 'border-white/5 hover:border-white/10'
-                    }`}
+                  <div key={index}
+                    className={`glass-panel rounded-2xl border transition-all duration-300 overflow-hidden ${openAccordion === index ? 'border-primary/30 ring-1 ring-primary/10' : 'border-white/5 hover:border-white/10'
+                      }`}
                   >
-                    <button 
+                    <button
                       onClick={() => setOpenAccordion(openAccordion === index ? null : index)}
                       className="w-full flex items-center justify-between p-6 text-left"
                     >
@@ -675,12 +1129,12 @@ export default function Settings() {
                     {openAccordion === index && (
                       <div className="px-6 pb-6 space-y-6 animate-in slide-in-from-top-2 duration-300">
                         <div className="h-px bg-white/5 w-full mb-6" />
-                        
+
                         <div className="grid grid-cols-1 gap-6">
                           <div className="space-y-2">
                             <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1">Título da Opção</label>
-                            <input 
-                              type="text" 
+                            <input
+                              type="text"
                               value={item.titulo}
                               onChange={(e) => {
                                 const rawPrincipal = draftSettings.menu.principal;
@@ -703,7 +1157,7 @@ export default function Settings() {
                               <label className="text-xs font-bold text-textMuted uppercase tracking-wider px-1 flex items-center gap-2">
                                 <MessageSquare className="w-3 h-3" /> Resposta do Bot
                               </label>
-                              <textarea 
+                              <textarea
                                 rows={6}
                                 value={item.resposta || ''}
                                 onChange={(e) => {
@@ -729,153 +1183,153 @@ export default function Settings() {
                     )}
                   </div>
                 ))}
-             </div>
-          </div>
-        )}
+              </div>
+            </div>
+          )}
 
         {/* ABA: FLUXO DE CAPTAÇÃO DE LEADS (ANTERIOR: BUDGET) */}
         {activeTab === 'fluxos' && draftSettings?.flows?.budget && (
           <div className="space-y-12 max-w-5xl mx-auto animate-in fade-in duration-700">
-             
-             {/* 1. Etapas do Formulário */}
-             <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-10 bg-gradient-to-br from-white/[0.02] to-transparent">
-                <div className="flex justify-between items-center border-b border-white/5 pb-8">
-                  <div>
-                    <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
-                      <ListTree className="w-7 h-7 text-primary" /> Funil de Captação
-                    </h3>
-                    <p className="text-textMuted text-sm mt-1">Configure as perguntas do formulário pré-atendimento (Opção 4 do menu).</p>
-                  </div>
-                  <SaveButton category="flows" />
-                </div>
 
-                <div className="grid grid-cols-1 gap-6">
-                  {draftSettings.flows.budget.passos.map((passo, idx) => (
-                    <div key={passo.key} className="group relative bg-black/40 p-8 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all duration-500 shadow-inner">
-                       <div className="flex items-center gap-3 mb-6">
-                          <div className="w-8 h-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-[10px] font-black text-primary">
-                             0{idx + 1}
-                          </div>
-                          <span className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] italic">Campo: {passo.key.toUpperCase()}</span>
-                       </div>
-                       <textarea 
-                          rows={3}
-                          value={passo.pergunta}
-                          onChange={(e) => {
-                            const newBudget = { ...draftSettings.flows.budget };
-                            newBudget.passos[idx].pergunta = e.target.value;
-                            updateDraft('flows', 'budget', newBudget);
-                          }}
-                          className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-6 py-5 focus:outline-none focus:border-primary/50 text-white text-sm leading-relaxed"
-                          placeholder="Digite a pergunta que o bot fará ao cliente..."
-                       />
-                       <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                       </div>
-                    </div>
-                  ))}
-                </div>
-             </div>
-
-             {/* 2. Validação de Contatos */}
-             <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-10">
-                <div className="border-b border-white/5 pb-8">
+            {/* 1. Etapas do Formulário */}
+            <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-10 bg-gradient-to-br from-white/[0.02] to-transparent">
+              <div className="flex justify-between items-center border-b border-white/5 pb-8">
+                <div>
                   <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
-                    <Smartphone className="w-7 h-7 text-primary" /> Verificação de Identidade
+                    <ListTree className="w-7 h-7 text-primary" /> Funil de Captação
                   </h3>
-                  <p className="text-textMuted text-sm mt-1">Mensagens para validar o WhatsApp e E-mail do cliente.</p>
+                  <p className="text-textMuted text-sm mt-1">Configure as perguntas do formulário pré-atendimento (Opção 4 do menu).</p>
+                </div>
+                <SaveButton category="flows" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+              </div>
+
+              <div className="grid grid-cols-1 gap-6">
+                {draftSettings.flows.budget.passos.map((passo, idx) => (
+                  <div key={passo.key} className="group relative bg-black/40 p-8 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all duration-500 shadow-inner">
+                    <div className="flex items-center gap-3 mb-6">
+                      <div className="w-8 h-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-[10px] font-black text-primary">
+                        0{idx + 1}
+                      </div>
+                      <span className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] italic">Campo: {passo.key.toUpperCase()}</span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={passo.pergunta}
+                      onChange={(e) => {
+                        const newBudget = { ...draftSettings.flows.budget };
+                        newBudget.passos[idx].pergunta = e.target.value;
+                        updateDraft('flows', 'budget', newBudget);
+                      }}
+                      className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-6 py-5 focus:outline-none focus:border-primary/50 text-white text-sm leading-relaxed"
+                      placeholder="Digite a pergunta que o bot fará ao cliente..."
+                    />
+                    <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. Validação de Contatos */}
+            <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-10">
+              <div className="border-b border-white/5 pb-8">
+                <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
+                  <Smartphone className="w-7 h-7 text-primary" /> Verificação de Identidade
+                </h3>
+                <p className="text-textMuted text-sm mt-1">Mensagens para validar o WhatsApp e E-mail do cliente.</p>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-12">
+                {/* WhatsApp */}
+                <div className="space-y-8 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5">
+                  <div className="flex items-center gap-4">
+                    <div className="p-3 bg-emerald-500/10 rounded-2xl text-emerald-400 border border-emerald-500/20">
+                      <Smartphone className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="text-lg font-bold text-white uppercase tracking-tight">WhatsApp / Celular</h4>
+                      <span className="text-[10px] font-black text-emerald-500/60 uppercase tracking-widest">Validação Obrigatória</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-6">
+                    <div className="space-y-3">
+                      <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1">Pergunta Inicial</label>
+                      <textarea
+                        value={draftSettings.flows.budget.validacao_contato.telefone.pergunta}
+                        onChange={(e) => {
+                          const newBudget = { ...draftSettings.flows.budget };
+                          newBudget.validacao_contato.telefone.pergunta = e.target.value;
+                          updateDraft('flows', 'budget', newBudget);
+                        }}
+                        className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
+                        rows={3}
+                      />
+                    </div>
+                    <div className="space-y-3">
+                      <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1 text-red-400/80">Mensagem de Erro (Formato Inválido)</label>
+                      <input
+                        type="text"
+                        value={draftSettings.flows.budget.validacao_contato.telefone.mensagem_erro}
+                        onChange={(e) => {
+                          const newBudget = { ...draftSettings.flows.budget };
+                          newBudget.validacao_contato.telefone.mensagem_erro = e.target.value;
+                          updateDraft('flows', 'budget', newBudget);
+                        }}
+                        className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-12">
-                   {/* WhatsApp */}
-                   <div className="space-y-8 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5">
-                      <div className="flex items-center gap-4">
-                        <div className="p-3 bg-emerald-500/10 rounded-2xl text-emerald-400 border border-emerald-500/20">
-                           <Smartphone className="w-6 h-6" />
-                        </div>
-                        <div>
-                           <h4 className="text-lg font-bold text-white uppercase tracking-tight">WhatsApp / Celular</h4>
-                           <span className="text-[10px] font-black text-emerald-500/60 uppercase tracking-widest">Validação Obrigatória</span>
-                        </div>
-                      </div>
-                      
-                      <div className="space-y-6">
-                        <div className="space-y-3">
-                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1">Pergunta Inicial</label>
-                          <textarea 
-                            value={draftSettings.flows.budget.validacao_contato.telefone.pergunta}
-                            onChange={(e) => {
-                              const newBudget = { ...draftSettings.flows.budget };
-                              newBudget.validacao_contato.telefone.pergunta = e.target.value;
-                              updateDraft('flows', 'budget', newBudget);
-                            }}
-                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
-                            rows={3}
-                          />
-                        </div>
-                        <div className="space-y-3">
-                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1 text-red-400/80">Mensagem de Erro (Formato Inválido)</label>
-                          <input 
-                            type="text"
-                            value={draftSettings.flows.budget.validacao_contato.telefone.mensagem_erro}
-                            onChange={(e) => {
-                              const newBudget = { ...draftSettings.flows.budget };
-                              newBudget.validacao_contato.telefone.mensagem_erro = e.target.value;
-                              updateDraft('flows', 'budget', newBudget);
-                            }}
-                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
-                          />
-                        </div>
-                      </div>
-                   </div>
+                {/* E-mail */}
+                <div className="space-y-8 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5">
+                  <div className="flex items-center gap-4">
+                    <div className="p-3 bg-primary/10 rounded-2xl text-primary border border-primary/20">
+                      <MessageSquare className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="text-lg font-bold text-white uppercase tracking-tight">E-mail de Contato</h4>
+                      <span className="text-[10px] font-black text-primary/60 uppercase tracking-widest">Validação Sintática</span>
+                    </div>
+                  </div>
 
-                   {/* E-mail */}
-                   <div className="space-y-8 bg-white/[0.02] p-8 rounded-[2.5rem] border border-white/5">
-                      <div className="flex items-center gap-4">
-                        <div className="p-3 bg-primary/10 rounded-2xl text-primary border border-primary/20">
-                           <MessageSquare className="w-6 h-6" />
-                        </div>
-                        <div>
-                           <h4 className="text-lg font-bold text-white uppercase tracking-tight">E-mail de Contato</h4>
-                           <span className="text-[10px] font-black text-primary/60 uppercase tracking-widest">Validação Sintática</span>
-                        </div>
-                      </div>
-                      
-                      <div className="space-y-6">
-                        <div className="space-y-3">
-                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1">Pergunta Inicial</label>
-                          <textarea 
-                            value={draftSettings.flows.budget.validacao_contato.email.pergunta}
-                            onChange={(e) => {
-                              const newBudget = { ...draftSettings.flows.budget };
-                              newBudget.validacao_contato.email.pergunta = e.target.value;
-                              updateDraft('flows', 'budget', newBudget);
-                            }}
-                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
-                            rows={3}
-                          />
-                        </div>
-                        <div className="space-y-3">
-                          <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1 text-red-400/80">Mensagem de Erro (E-mail Inválido)</label>
-                          <input 
-                            type="text"
-                            value={draftSettings.flows.budget.validacao_contato.email.mensagem_erro}
-                            onChange={(e) => {
-                              const newBudget = { ...draftSettings.flows.budget };
-                              newBudget.validacao_contato.email.mensagem_erro = e.target.value;
-                              updateDraft('flows', 'budget', newBudget);
-                            }}
-                            className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
-                          />
-                        </div>
-                      </div>
-                   </div>
+                  <div className="space-y-6">
+                    <div className="space-y-3">
+                      <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1">Pergunta Inicial</label>
+                      <textarea
+                        value={draftSettings.flows.budget.validacao_contato.email.pergunta}
+                        onChange={(e) => {
+                          const newBudget = { ...draftSettings.flows.budget };
+                          newBudget.validacao_contato.email.pergunta = e.target.value;
+                          updateDraft('flows', 'budget', newBudget);
+                        }}
+                        className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+                        rows={3}
+                      />
+                    </div>
+                    <div className="space-y-3">
+                      <label className="text-[10px] uppercase font-black text-textMuted tracking-widest px-1 text-red-400/80">Mensagem de Erro (E-mail Inválido)</label>
+                      <input
+                        type="text"
+                        value={draftSettings.flows.budget.validacao_contato.email.mensagem_erro}
+                        onChange={(e) => {
+                          const newBudget = { ...draftSettings.flows.budget };
+                          newBudget.validacao_contato.email.mensagem_erro = e.target.value;
+                          updateDraft('flows', 'budget', newBudget);
+                        }}
+                        className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-xs text-red-200"
+                      />
+                    </div>
+                  </div>
                 </div>
-                
-                <div className="flex justify-end pt-4">
-                  <SaveButton category="flows" />
-                </div>
-             </div>
+              </div>
+
+              <div className="flex justify-end pt-4">
+                <SaveButton category="flows" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+              </div>
+            </div>
           </div>
         )}
 
@@ -892,7 +1346,7 @@ export default function Settings() {
                   </h3>
                   <p className="text-textMuted text-sm mt-1">Configure como a IA responde aos seus clientes.</p>
                 </div>
-                <SaveButton category="ai" />
+                <SaveButton category="ai" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -907,22 +1361,19 @@ export default function Settings() {
                         updateDraft('ai', 'enabled', !draftSettings.ai.enabled);
                       }
                     }}
-                    className={`w-full flex items-center justify-between p-4 rounded-2xl border transition-all ${
-                      draftSettings?.ai?.enabled
-                        ? 'bg-violet-500/10 border-violet-500/30 text-violet-300'
-                        : 'bg-white/5 border-white/5 text-textMuted'
-                    }`}
+                    className={`w-full flex items-center justify-between p-4 rounded-2xl border transition-all ${draftSettings?.ai?.enabled
+                      ? 'bg-violet-500/10 border-violet-500/30 text-violet-300'
+                      : 'bg-white/5 border-white/5 text-textMuted'
+                      }`}
                   >
                     <div className="flex items-center gap-3">
                       <Zap className={`w-5 h-5 ${draftSettings?.ai?.enabled ? 'text-violet-400' : 'text-white/20'}`} />
                       <span className="font-medium">{draftSettings?.ai?.enabled ? 'IA Ativada' : 'IA Desativada'}</span>
                     </div>
-                    <div className={`w-12 h-7 rounded-full transition-all relative ${
-                      draftSettings?.ai?.enabled ? 'bg-violet-500' : 'bg-white/10'
-                    }`}>
-                      <div className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transition-all ${
-                        draftSettings?.ai?.enabled ? 'right-1' : 'left-1'
-                      }`} />
+                    <div className={`w-12 h-7 rounded-full transition-all relative ${draftSettings?.ai?.enabled ? 'bg-violet-500' : 'bg-white/10'
+                      }`}>
+                      <div className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transition-all ${draftSettings?.ai?.enabled ? 'right-1' : 'left-1'
+                        }`} />
                     </div>
                   </button>
                 </div>
@@ -933,22 +1384,20 @@ export default function Settings() {
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       onClick={() => updateDraft('ai', 'mode', 'active')}
-                      className={`p-4 rounded-2xl border text-left transition-all ${
-                        draftSettings?.ai?.mode === 'active'
-                          ? 'bg-violet-500/10 border-violet-500/30'
-                          : 'bg-white/5 border-white/5 hover:border-white/10'
-                      }`}
+                      className={`p-4 rounded-2xl border text-left transition-all ${draftSettings?.ai?.mode === 'active'
+                        ? 'bg-violet-500/10 border-violet-500/30'
+                        : 'bg-white/5 border-white/5 hover:border-white/10'
+                        }`}
                     >
                       <div className="text-sm font-bold text-white">🧠 Ativo</div>
                       <p className="text-[10px] text-textMuted mt-1">IA responde sempre que não houver fluxo ou menu ativo</p>
                     </button>
                     <button
                       onClick={() => updateDraft('ai', 'mode', 'fallback')}
-                      className={`p-4 rounded-2xl border text-left transition-all ${
-                        draftSettings?.ai?.mode === 'fallback' || draftSettings?.ai?.fallback_only
-                          ? 'bg-violet-500/10 border-violet-500/30'
-                          : 'bg-white/5 border-white/5 hover:border-white/10'
-                      }`}
+                      className={`p-4 rounded-2xl border text-left transition-all ${draftSettings?.ai?.mode === 'fallback' || draftSettings?.ai?.fallback_only
+                        ? 'bg-violet-500/10 border-violet-500/30'
+                        : 'bg-white/5 border-white/5 hover:border-white/10'
+                        }`}
                     >
                       <div className="text-sm font-bold text-white">🔄 Fallback</div>
                       <p className="text-[10px] text-textMuted mt-1">IA só responde quando nenhuma opção é reconhecida</p>
@@ -1071,87 +1520,263 @@ export default function Settings() {
               </div>
 
 
-            {/* Bloco 5: Configuração de Provedor (JSON) ⚙️ */}
-            <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6">
-              <div className="border-b border-white/5 pb-4 flex justify-between items-start">
-                <div>
-                  <h3 className="text-xl font-semibold text-white flex items-center gap-3">
-                    <Code className="w-5 h-5 text-violet-400" /> Configuração Universal (JSON)
-                  </h3>
-                  <p className="text-textMuted text-sm mt-1">Configure o endpoint e a chave secreta da sua IA favorita.</p>
-                </div>
-                <div className="flex gap-2">
-                  <button 
-                    onClick={() => {
-                       const tpl = JSON.stringify(AI_TEMPLATES.openrouter, null, 2);
-                       setJsonText(tpl);
-                       updateDraft('ai', 'provider_config', AI_TEMPLATES.openrouter);
-                       setJsonError(null);
-                    }}
-                    className="text-[10px] bg-white/5 hover:bg-white/10 text-white px-3 py-1.5 rounded-lg border border-white/5 transition-all"
-                  >
-                    Template OpenRouter
-                  </button>
-                  <button 
-                    onClick={() => {
-                      const tpl = JSON.stringify(AI_TEMPLATES.openai, null, 2);
-                      setJsonText(tpl);
-                      updateDraft('ai', 'provider_config', AI_TEMPLATES.openai);
-                      setJsonError(null);
-                    }}
-                    className="text-[10px] bg-white/5 hover:bg-white/10 text-white px-3 py-1.5 rounded-lg border border-white/5 transition-all"
-                  >
-                    Template OpenAI
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <div className="relative group">
-                  <div className="absolute top-4 left-4 p-2 bg-violet-500/20 rounded-lg text-violet-300">
-                    <Key className="w-4 h-4" />
+              {/* Bloco 5: Configuração de Provedor (JSON) ⚙️ */}
+              <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6">
+                <div className="border-b border-white/5 pb-4 flex justify-between items-start">
+                  <div>
+                    <h3 className="text-xl font-semibold text-white flex items-center gap-3">
+                      <Code className="w-5 h-5 text-violet-400" /> Configuração Universal (JSON)
+                    </h3>
+                    <p className="text-textMuted text-sm mt-1">Configure o endpoint e a chave secreta da sua IA favorita.</p>
                   </div>
-                  <textarea
-                    rows={8}
-                    value={jsonText}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setJsonText(val);
-                      try {
-                        const parsed = JSON.parse(val);
-                        updateDraft('ai', 'provider_config', parsed);
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => {
+                        const tpl = JSON.stringify(AI_TEMPLATES.openrouter, null, 2);
+                        setJsonText(tpl);
+                        updateDraft('ai', 'provider_config', AI_TEMPLATES.openrouter);
                         setJsonError(null);
-                      } catch (err) {
-                        setJsonError('JSON Inválido: Verifique se as aspas e chaves estão corretas.');
-                      }
-                    }}
-                    className={`w-full bg-[#0d0f14] border-2 rounded-2xl pl-14 pr-5 py-4 focus:outline-none text-white text-xs font-mono transition-all ${
-                      jsonError ? 'border-red-500/40 focus:border-red-500' : 'border-white/5 focus:border-violet-500/50'
-                    }`}
-                    placeholder={`{\n  "provider": "openrouter",\n  "apiUrl": "...",\n  "apiKey": "..."\n}`}
-                  />
-                  {jsonError && (
-                    <p className="text-red-400 text-[10px] absolute -bottom-5 left-1 font-medium">{jsonError}</p>
-                  )}
+                      }}
+                      className="text-[10px] bg-white/5 hover:bg-white/10 text-white px-3 py-1.5 rounded-lg border border-white/5 transition-all"
+                    >
+                      Template OpenRouter
+                    </button>
+                    <button
+                      onClick={() => {
+                        const tpl = JSON.stringify(AI_TEMPLATES.openai, null, 2);
+                        setJsonText(tpl);
+                        updateDraft('ai', 'provider_config', AI_TEMPLATES.openai);
+                        setJsonError(null);
+                      }}
+                      className="text-[10px] bg-white/5 hover:bg-white/10 text-white px-3 py-1.5 rounded-lg border border-white/5 transition-all"
+                    >
+                      Template OpenAI
+                    </button>
+                  </div>
                 </div>
 
-                <div className="bg-violet-500/5 rounded-2xl p-4 border border-violet-500/10 mt-6">
-                   <p className="text-[10px] text-violet-300 leading-relaxed">
-                     <span className="font-bold">DICA:</span> O WhataBotz é compatível com qualquer API que use o padrão ChatCompletions. 
-                     Basta configurar o <code className="bg-violet-500/20 px-1 rounded">apiUrl</code> e a <code className="bg-violet-500/20 px-1 rounded">apiKey</code> corretos. Nunca compartilhe este JSON com estranhos!
-                   </p>
+                <div className="space-y-4">
+                  <div className="relative group">
+                    <div className="absolute top-4 left-4 p-2 bg-violet-500/20 rounded-lg text-violet-300">
+                      <Key className="w-4 h-4" />
+                    </div>
+                    <textarea
+                      rows={8}
+                      value={jsonText}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setJsonText(val);
+                        try {
+                          const parsed = JSON.parse(val);
+                          updateDraft('ai', 'provider_config', parsed);
+                          setJsonError(null);
+                        } catch (err) {
+                          setJsonError('JSON Inválido: Verifique se as aspas e chaves estão corretas.');
+                        }
+                      }}
+                      className={`w-full bg-[#0d0f14] border-2 rounded-2xl pl-14 pr-5 py-4 focus:outline-none text-white text-xs font-mono transition-all ${jsonError ? 'border-red-500/40 focus:border-red-500' : 'border-white/5 focus:border-violet-500/50'
+                        }`}
+                      placeholder={`{\n  "provider": "openrouter",\n  "apiUrl": "...",\n  "apiKey": "..."\n}`}
+                    />
+                    {jsonError && (
+                      <p className="text-red-400 text-[10px] absolute -bottom-5 left-1 font-medium">{jsonError}</p>
+                    )}
+                  </div>
+
+                  <div className="bg-violet-500/5 rounded-2xl p-4 border border-violet-500/10 mt-6">
+                    <p className="text-[10px] text-violet-300 leading-relaxed">
+                      <span className="font-bold">DICA:</span> O WhataBotz é compatível com qualquer API que use o padrão ChatCompletions.
+                      Basta configurar o <code className="bg-violet-500/20 px-1 rounded">apiUrl</code> e a <code className="bg-violet-500/20 px-1 rounded">apiKey</code> corretos. Nunca compartilhe este JSON com estranhos!
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
         {/* ABA: MENSAGENS E PERSONALIDADE */}
+        {/* ABA: GESTÃO UNIDADE */}
+        {activeTab === 'gestao' && (
+          <div className="space-y-8 max-w-6xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-700">
+            <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 border-b border-white/5 pb-8">
+              <div>
+                <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
+                  <Briefcase className="w-7 h-7 text-primary" /> Gestão da Unidade
+                </h3>
+                <p className="text-textMuted text-sm mt-1">Gerencie sua equipe, catálogo de serviços e base de clientes.</p>
+              </div>
+
+              <div className="flex gap-2 p-1 bg-white/5 rounded-2xl border border-white/5">
+                <button onClick={() => setGestaoSubTab('equipe')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'equipe' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Equipe</button>
+                <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Catálogo</button>
+                <button onClick={() => setGestaoSubTab('clientes')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'clientes' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Clientes</button>
+                <button onClick={() => setGestaoSubTab('agenda')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'agenda' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Agenda</button>
+              </div>
+            </header>
+
+            {isGestaoLoading ? (
+              <div className="py-24 flex flex-col items-center gap-4">
+                <RefreshCw className="w-12 h-12 text-primary animate-spin" />
+                <p className="text-textMuted font-bold uppercase text-[10px] tracking-[0.3em]">Sincronizando Dados...</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-8">
+                {/* MÓDULO: EQUIPE (BARBEIROS) */}
+                {gestaoSubTab === 'equipe' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {professionals.map(p => (
+                      <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all group">
+                        <div className="flex justify-between items-start mb-6">
+                          <div className="flex items-center gap-4">
+                            <div className="w-14 h-14 bg-primary/10 rounded-2xl flex items-center justify-center border border-primary/20">
+                              <Users className="w-7 h-7 text-primary" />
+                            </div>
+                            <div>
+                              <h4 className="text-white font-bold">{p.name}</h4>
+                              <p className="text-[10px] text-textMuted uppercase font-black tracking-widest">{p.role}</p>
+                            </div>
+                          </div>
+                          <div className={`w-2 h-2 rounded-full ${p.active ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' : 'bg-red-500'}`} />
+                        </div>
+
+                        <div className="space-y-4 pt-4 border-t border-white/5 text-[10px] font-bold text-textMuted uppercase tracking-tight">
+                          <div className="flex justify-between">
+                            <span>Especialidades</span>
+                            <span className="text-white">{p.specialties?.length || 0} Itens</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 pt-2">
+                            {Array.isArray(p.specialties) ? p.specialties.map(s => (
+                              <span key={s} className="bg-white/5 px-2 py-1 rounded-md border border-white/5 text-primary/70">{s}</span>
+                            )) : (
+                              <span className="text-[9px] text-textMuted italic opacity-50">Nenhuma especialidade</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button onClick={() => handleOpenProfModal(p)} className="w-full mt-6 py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
+                      </div>
+                    ))}
+
+                    <button onClick={() => handleOpenProfModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
+                      <div className="w-12 h-12 bg-white/5 group-hover:bg-primary/20 rounded-full flex items-center justify-center transition-all">
+                        <PlusCircle className="w-6 h-6 text-textMuted group-hover:text-primary" />
+                      </div>
+                      <p className="text-[10px] font-black text-textMuted uppercase tracking-widest">Adicionar Barbeiro</p>
+                    </button>
+                  </div>
+                )}
+
+                {/* MÓDULO: CATÁLOGO (SERVIÇOS) */}
+                {gestaoSubTab === 'catalogo' && (
+                  <div className="grid grid-cols-1 gap-4">
+                    {dbServices.map(s => (
+                      <div key={s.id} className="glass-panel p-6 rounded-3xl border border-white/5 flex items-center justify-between group hover:border-emerald-500/20 transition-all">
+                        <div className="flex items-center gap-6">
+                          <div className="w-12 h-12 bg-emerald-500/10 rounded-2xl flex items-center justify-center border border-emerald-500/20 text-emerald-400">
+                            <Scissors className="w-6 h-6" />
+                          </div>
+                          <div>
+                            <h4 className="text-white font-bold">{s.name}</h4>
+                            <p className="text-xs text-textMuted">{s.description || 'Nenhuma descrição.'}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-8">
+                          <div className="text-right">
+                            <p className="text-[10px] text-textMuted uppercase font-black tracking-widest mb-1">Duração / Valor</p>
+                            <div className="flex items-center gap-3">
+                              <span className="flex items-center gap-1 text-sky-400 font-bold"><Clock className="w-3 h-3" /> {s.duration_min}min</span>
+                              <span className="text-emerald-400 font-black text-lg">R$ {parseFloat(s.price).toFixed(2)}</span>
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button onClick={() => handleOpenServiceModal(s)} className="p-3 bg-white/5 hover:bg-white/10 rounded-xl transition-all"><Settings2 className="w-5 h-5 text-textMuted" /></button>
+                            <button onClick={() => handleDeleteItem('service', s.id)} className="p-3 bg-white/5 hover:bg-red-500/10 rounded-xl transition-all"><Trash2 className="w-5 h-5 text-red-400" /></button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    <button onClick={() => handleOpenServiceModal()} className="glass-panel p-8 rounded-3xl border border-dashed border-white/10 hover:border-emerald-500/40 flex items-center justify-center gap-4 transition-all text-textMuted hover:text-emerald-400 font-black uppercase text-[10px] tracking-widest">
+                      <PlusCircle className="w-6 h-6" /> Adicionar Novo Serviço ou Produto
+                    </button>
+                  </div>
+                )}
+
+                {/* MÓDULO: CLIENTES (BASE DE LEADS) */}
+                {gestaoSubTab === 'clientes' && (
+                  <div className="glass-panel p-8 rounded-[3rem] border border-white/5 space-y-6">
+                    <div className="flex justify-between items-center px-2">
+                      <div className="flex gap-4">
+                        <div className="bg-primary/10 p-3 rounded-2xl border border-primary/20"><Users className="w-6 h-6 text-primary" /></div>
+                        <div>
+                          <h4 className="text-xl font-bold text-white uppercase tracking-tight">Base de Clientes</h4>
+                          <p className="text-[10px] text-textMuted font-black uppercase tracking-widest italic">{intelCounts.total_leads || 0} clientes cadastrados na rede</p>
+                        </div>
+                      </div>
+                      <button onClick={fetchIntelligence} className="flex items-center gap-2 text-[10px] font-black uppercase text-primary tracking-widest hover:text-white transition-all"><RefreshCw className="w-4 h-4" /> Atualizar Base</button>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr className="text-[10px] text-textMuted uppercase font-black tracking-widest border-b border-white/5">
+                            <th className="pb-4 pt-10 px-4">Nome</th>
+                            <th className="pb-4 pt-10 px-4">Telefone</th>
+                            <th className="pb-4 pt-10 px-4">E-mail</th>
+                            <th className="pb-4 pt-10 px-4">Última Visita</th>
+                            <th className="pb-4 pt-10 px-4 text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(fallbacks || []).slice(0, 10).map(lead => (
+                            <tr key={lead.id} className="border-b border-white/[0.02] hover:bg-white/[0.02] transition-colors group">
+                              <td className="py-5 px-4"><span className="text-white font-bold block">{lead.nome || 'Visitante'}</span></td>
+                              <td className="py-5 px-4 text-textMuted text-xs font-medium italic">{lead.phone_id}</td>
+                              <td className="py-5 px-4 text-textMuted text-xs">{lead.email || '-'}</td>
+                              <td className="py-5 px-4 text-[10px] text-textMuted uppercase">{new Date(lead.created_at || lead.salvo_em).toLocaleDateString()}</td>
+                              <td className="py-5 px-4 text-right">
+                                <button className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-all opacity-0 group-hover:opacity-100"><ArrowRight className="w-4 h-4 text-primary" /></button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* MÓDULO: AGENDA (VISUALIZAÇÃO DE HORÁRIOS) */}
+                {gestaoSubTab === 'agenda' && (
+                  <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-8 bg-gradient-to-br from-white/[0.02] to-transparent">
+                    <div className="flex justify-between items-center border-b border-white/5 pb-8">
+                      <div className="flex gap-4">
+                        <div className="bg-sky-500/10 p-4 rounded-[1.5rem] border border-sky-500/20"><Calendar className="w-8 h-8 text-sky-400" /></div>
+                        <div>
+                          <h4 className="text-2xl font-black text-white uppercase tracking-tighter">Agenda Operacional</h4>
+                          <p className="text-[10px] text-textMuted font-black uppercase tracking-widest italic mt-1">Sincronização em tempo real com os agendamentos do Bot</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="py-20 flex flex-col items-center gap-6 text-center opacity-40">
+                      <Calendar className="w-16 h-16 text-textMuted" />
+                      <div className="max-w-xs">
+                        <p className="text-sm font-bold text-textMuted uppercase tracking-widest">Painel Calendário em Construção</p>
+                        <p className="text-[10px] text-textMuted mt-4 uppercase font-bold px-4 py-2 border border-white/5 rounded-full">Próxima Release: Visualização GANTT</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ABA: PERSONALIDADE & DICIONÁRIO */}
         {activeTab === 'personalidade' && draftSettings?.messages?.conversational && (
           <div className="space-y-12 max-w-5xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-700">
-            
+
             <header className="flex justify-between items-center border-b border-white/5 pb-8">
               <div>
                 <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
@@ -1159,12 +1784,12 @@ export default function Settings() {
                 </h3>
                 <p className="text-textMuted text-sm mt-1">Configure o dicionário de palavras que o robô reconhece e como ele se comporta.</p>
               </div>
-              <SaveButton category="messages" />
+              <SaveButton category="messages" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
             </header>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
               {/* Saudações */}
-              <KeywordEditor 
+              <KeywordEditor
                 label="Saudações (Triggers)"
                 value={draftSettings.messages.conversational.saudacoes_triggers || []}
                 onChange={(tags) => updateDraft('messages', 'conversational.saudacoes_triggers', tags)}
@@ -1174,7 +1799,7 @@ export default function Settings() {
               />
 
               {/* Despedidas */}
-              <KeywordEditor 
+              <KeywordEditor
                 label="Despedidas (Triggers)"
                 value={draftSettings.messages.conversational.despedidas_triggers || []}
                 onChange={(tags) => updateDraft('messages', 'conversational.despedidas_triggers', tags)}
@@ -1184,7 +1809,7 @@ export default function Settings() {
               />
 
               {/* Agradecimentos */}
-              <KeywordEditor 
+              <KeywordEditor
                 label="Agradecimentos (Triggers)"
                 value={draftSettings.messages.conversational.agradecimentos_triggers || []}
                 onChange={(tags) => updateDraft('messages', 'conversational.agradecimentos_triggers', tags)}
@@ -1194,7 +1819,7 @@ export default function Settings() {
               />
 
               {/* Confirmações */}
-              <KeywordEditor 
+              <KeywordEditor
                 label="Confirmações (Triggers)"
                 value={draftSettings.messages.conversational.confirmacoes_triggers || []}
                 onChange={(tags) => updateDraft('messages', 'conversational.confirmacoes_triggers', tags)}
@@ -1205,7 +1830,7 @@ export default function Settings() {
 
               {/* Identidade Meta */}
               <div className="md:col-span-2">
-                <KeywordEditor 
+                <KeywordEditor
                   label="Gatilhos de Identidade (Quem é você?)"
                   value={draftSettings.messages.conversational.meta_triggers || []}
                   onChange={(tags) => updateDraft('messages', 'conversational.meta_triggers', tags)}
@@ -1223,32 +1848,32 @@ export default function Settings() {
               <p className="text-textMuted text-sm italic border-l-2 border-primary/20 pl-4 py-2 bg-primary/5 rounded-r-xl">
                 Dica: O robô usa esses gatilhos para se apresentar e defender sua identidade de IA quando questionado.
               </p>
-              
+
               <div className="space-y-4">
-                 <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Resposta de Identidade</label>
-                 <textarea 
-                    rows={3}
-                    value={draftSettings.messages.conversational.quem_sou_eu?.[0] || ""}
-                    onChange={(e) => {
-                      const newList = [...(draftSettings.messages.conversational.quem_sou_eu || [])];
-                      newList[0] = e.target.value;
-                      updateDraft('messages', 'conversational.quem_sou_eu', newList);
-                    }}
-                    className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-5 focus:outline-none focus:border-primary/50 text-white text-sm"
-                    placeholder="Sou o BarbaBot, a IA da sua barbearia favorita! 🤖"
-                 />
+                <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Resposta de Identidade</label>
+                <textarea
+                  rows={3}
+                  value={draftSettings.messages.conversational.quem_sou_eu?.[0] || ""}
+                  onChange={(e) => {
+                    const newList = [...(draftSettings.messages.conversational.quem_sou_eu || [])];
+                    newList[0] = e.target.value;
+                    updateDraft('messages', 'conversational.quem_sou_eu', newList);
+                  }}
+                  className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-5 focus:outline-none focus:border-primary/50 text-white text-sm"
+                  placeholder="Sou o BarbaBot, a IA da sua barbearia favorita! 🤖"
+                />
               </div>
             </div>
 
             <div className="flex justify-end pt-8">
-              <SaveButton category="messages" />
+              <SaveButton category="messages" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
             </div>
           </div>
         )}
 
         {activeTab === 'mensagens' && (
           <div className="space-y-8 max-w-5xl mx-auto">
-            
+
             {/* 1. Boas-Vindas e Menu */}
             <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-8">
               <div className="flex justify-between items-center border-b border-white/5 pb-6">
@@ -1258,7 +1883,7 @@ export default function Settings() {
                   </h3>
                   <p className="text-textMuted text-sm mt-1">Configure as primeiras interações do robô com o cliente.</p>
                 </div>
-                <SaveButton category="messages" />
+                <SaveButton category="messages" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
               </div>
 
               <div className="grid grid-cols-1 gap-8">
@@ -1266,7 +1891,7 @@ export default function Settings() {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center">
                     <label className="text-sm font-bold text-white flex items-center gap-2">
-                       Variantes de Saudação Inicial
+                      Variantes de Saudação Inicial
                     </label>
                     <span className="text-[10px] text-primary bg-primary/10 px-2 py-1 rounded-lg uppercase font-bold tracking-wider">Aleatório</span>
                   </div>
@@ -1283,7 +1908,7 @@ export default function Settings() {
                           }}
                           className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
                         />
-                        <button 
+                        <button
                           onClick={() => {
                             const newBoas = (draftSettings?.messages?.greetings?.boas_vindas || []).filter((_, i) => i !== idx);
                             updateDraft('messages', 'greetings', { ...draftSettings?.messages?.greetings, boas_vindas: newBoas });
@@ -1294,7 +1919,7 @@ export default function Settings() {
                         </button>
                       </div>
                     ))}
-                    <button 
+                    <button
                       onClick={() => {
                         const newBoas = [...(draftSettings?.messages?.greetings?.boas_vindas || []), 'Olá! 🤖 Boas-vindas ao nosso atendimento!'];
                         updateDraft('messages', 'greetings', { ...draftSettings?.messages?.greetings, boas_vindas: newBoas });
@@ -1327,7 +1952,7 @@ export default function Settings() {
                       className="w-full bg-[#0d0f14]/50 border border-white/5 rounded-2xl px-5 py-3 focus:outline-none focus:border-primary/50 text-white text-sm"
                     />
                     <div className="flex gap-2 text-[10px] text-textMuted font-mono">
-                       Tags: <span className="text-primary">{`{nome}`}</span> <span className="text-primary">{`{menu}`}</span> <span className="text-primary">{`{dica}`}</span>
+                      Tags: <span className="text-primary">{`{nome}`}</span> <span className="text-primary">{`{menu}`}</span> <span className="text-primary">{`{dica}`}</span>
                     </div>
                   </div>
                 </div>
@@ -1343,7 +1968,7 @@ export default function Settings() {
                   </h3>
                   <p className="text-textMuted text-sm mt-1">Controle as mensagens de confirmação e encerramento.</p>
                 </div>
-                <SaveButton category="messages" />
+                <SaveButton category="messages" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -1420,7 +2045,7 @@ export default function Settings() {
                   </h3>
                   <p className="text-textMuted text-sm mt-1">Personalidade do robô para respostas rápidas.</p>
                 </div>
-                <SaveButton category="messages" />
+                <SaveButton category="messages" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -1471,205 +2096,200 @@ export default function Settings() {
               </div>
             </div>
 
-            </div>
+          </div>
         )}
 
 
-      {/* ABA: INTELIGÊNCIA E FEEDBACK LOOP 🧠 */}
-      {activeTab === 'inteligencia' && (
-        <div className="space-y-8 animate-in fade-in duration-500">
-          
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
-            
-            {/* PAINEL A: FILA DE FALLBACKS */}
-            <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6 flex flex-col h-[700px]">
-              <div className="flex justify-between items-center">
+        {/* ABA: INTELIGÊNCIA E FEEDBACK LOOP 🧠 */}
+        {activeTab === 'inteligencia' && (
+          <div className="space-y-8 animate-in fade-in duration-500">
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
+
+              {/* PAINEL A: FILA DE FALLBACKS */}
+              <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6 flex flex-col h-[700px]">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                      <Activity className="w-5 h-5 text-amber-500" /> Fila de Fallbacks
+                    </h3>
+                    <p className="text-xs text-textMuted uppercase font-bold tracking-widest mt-1">
+                      {intelCounts.pending} mensagens pendentes para análise
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <textarea
+                      value={analysisContext}
+                      onChange={(e) => setAnalysisContext(e.target.value)}
+                      placeholder="Contexto opcional (ex: trate como saudações)..."
+                      className="bg-white/5 border border-white/5 rounded-xl px-3 py-1.5 text-[10px] text-white focus:outline-none focus:border-primary/50 w-48 h-10 resize-none transition-all"
+                    />
+                    <button
+                      onClick={handleAnalyzeFallbacks}
+                      disabled={selectedFallbacks.length === 0 || intelLoading}
+                      className={`px-6 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${selectedFallbacks.length > 0
+                        ? 'bg-primary text-secondary'
+                        : 'bg-white/5 text-textMuted cursor-not-allowed'
+                        }`}
+                    >
+                      <Brain className="w-4 h-4" /> Analisar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3">
+                  {fallbacks.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center space-y-4 opacity-50">
+                      <CheckCircle2 className="w-12 h-12 text-emerald-500" />
+                      <p className="text-sm font-medium">Tudo limpo por aqui!<br />Nenhum fallback pendente.</p>
+                    </div>
+                  ) : (
+                    fallbacks.map(f => (
+                      <div
+                        key={f.id}
+                        onClick={() => {
+                          setSelectedFallbacks(prev =>
+                            prev.includes(f.id) ? prev.filter(id => id !== f.id) : [...prev, f.id]
+                          );
+                        }}
+                        className={`p-4 rounded-2xl border transition-all cursor-pointer group ${selectedFallbacks.includes(f.id)
+                          ? 'bg-primary/10 border-primary/40'
+                          : 'bg-white/5 border-white/5 hover:border-white/20'
+                          }`}
+                      >
+                        <div className="flex justify-between items-start gap-3">
+                          <div className="flex-1 space-y-1">
+                            <p className="text-white text-sm font-medium leading-relaxed italic">"{f.message}"</p>
+                            <div className="flex gap-2 flex-wrap pt-1">
+                              <span className="text-[10px] bg-white/5 px-2 py-0.5 rounded text-textMuted font-bold uppercase">{f.nome || 'Anônimo'}</span>
+                              {f.intent_guess && <span className="text-[10px] bg-amber-500/10 text-amber-500 px-2 py-0.5 rounded font-bold uppercase border border-amber-500/20">~ {f.intent_guess}</span>}
+                              <span className="text-[10px] text-textMuted py-0.5">{new Date(f.created_at).toLocaleTimeString()}</span>
+                            </div>
+                          </div>
+                          <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${selectedFallbacks.includes(f.id) ? 'bg-primary border-primary' : 'border-white/20 group-hover:border-white/40'
+                            }`}>
+                            {selectedFallbacks.includes(f.id) && <CheckCircle2 className="w-4 h-4 text-secondary" />}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* PAINEL B: SUGESTÕES DA IA */}
+              <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6 flex flex-col h-[700px]">
                 <div>
                   <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                    <Activity className="w-5 h-5 text-amber-500" /> Fila de Fallbacks
+                    <Zap className="w-5 h-5 text-primary" /> Sugestões de Evolução
                   </h3>
                   <p className="text-xs text-textMuted uppercase font-bold tracking-widest mt-1">
-                    {intelCounts.pending} mensagens pendentes para análise
+                    Aprovação manual necessária
                   </p>
                 </div>
-                <div className="flex gap-2">
-                  <textarea 
-                    value={analysisContext}
-                    onChange={(e) => setAnalysisContext(e.target.value)}
-                    placeholder="Contexto opcional (ex: trate como saudações)..."
-                    className="bg-white/5 border border-white/5 rounded-xl px-3 py-1.5 text-[10px] text-white focus:outline-none focus:border-primary/50 w-48 h-10 resize-none transition-all"
-                  />
-                  <button 
-                    onClick={handleAnalyzeFallbacks}
-                    disabled={selectedFallbacks.length === 0 || intelLoading}
-                    className={`px-6 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
-                      selectedFallbacks.length > 0 
-                        ? 'bg-primary text-secondary' 
-                        : 'bg-white/5 text-textMuted cursor-not-allowed'
-                    }`}
+
+                <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-4">
+                  {suggestions.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center space-y-4 opacity-50">
+                      <Brain className="w-12 h-12 text-primary animate-pulse" />
+                      <p className="text-sm font-medium">Selecione mensagens à esquerda<br />e clique em "Analisar" para gerar sugestões.</p>
+                    </div>
+                  ) : (
+                    suggestions.map(s => (
+                      <div key={s.id} className="bg-white/5 rounded-3xl border border-white/5 overflow-hidden flex flex-col">
+                        <div className="p-6 space-y-4">
+                          <div className="flex justify-between items-center">
+                            <div className="flex items-center gap-2">
+                              <div className="h-2 w-24 bg-white/10 rounded-full overflow-hidden">
+                                <div className="h-full bg-primary" style={{ width: `${s.confidence * 100}%` }} />
+                              </div>
+                              <span className="text-[10px] font-black text-primary">{Math.round(s.confidence * 100)}% CONFIDENCE</span>
+                            </div>
+                            <span className="text-[10px] bg-white/5 px-2 py-0.5 rounded text-textMuted font-bold uppercase">{s.suggestion_type}</span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <h4 className="text-white font-bold text-sm uppercase flex items-center gap-2">
+                              {s.suggestion_type === 'keyword' ? <PlusCircle className="w-4 h-4 text-emerald-500" /> : <Settings2 className="w-4 h-4 text-amber-500" />}
+                              {s.target_intent}
+                            </h4>
+                            <p className="text-textMuted text-xs leading-relaxed">{s.suggestion}</p>
+                          </div>
+
+                          {s.payload?.gatilhos && (
+                            <div className="flex flex-wrap gap-2 pt-2">
+                              {s.payload.gatilhos.map(g => (
+                                <span key={g} className="text-[10px] bg-primary/10 border border-primary/20 text-primary px-2 py-1 rounded-lg font-bold italic">"{g}"</span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 border-t border-white/5">
+                          <button
+                            onClick={() => handleDismissSuggestion(s.id)}
+                            className="py-4 text-[10px] font-black uppercase tracking-widest text-textMuted hover:bg-red-500/10 hover:text-red-400 transition-all border-r border-white/5"
+                          >
+                            Descartar
+                          </button>
+                          <button
+                            onClick={() => handleApplySuggestion(s.id)}
+                            className="py-4 text-[10px] font-black uppercase tracking-widest text-emerald-400 hover:bg-emerald-500/10 transition-all"
+                          >
+                            Aprovar e Aplicar
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* PAINEL C: PLANTÃO DE ATENDIMENTO (HUMAN TOGGLE) 🎧 */}
+            <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-8 bg-gradient-to-br from-white/[0.02] to-transparent">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+                <div className="space-y-2">
+                  <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
+                    <Monitor className="w-7 h-7 text-primary" /> Plantão de Atendimento
+                  </h3>
+                  <p className="text-textMuted text-sm">Controle manualmente se o atendimento humano está ativo ou em pausa.</p>
+                </div>
+
+                <div className="flex items-center gap-4 bg-white/5 p-2 rounded-2xl border border-white/5">
+                  <button
+                    onClick={() => {
+                      const current = draftSettings?.company?.atendimento || { online: true };
+                      updateDraft('company', 'atendimento', { ...current, online: !current.online });
+                    }}
+                    className={`flex items-center gap-3 px-6 py-3 rounded-xl font-bold transition-all ${(draftSettings?.company?.atendimento?.online !== false)
+                      ? 'bg-emerald-500 text-secondary shadow-[0_0_20px_rgba(16,185,129,0.3)]'
+                      : 'bg-white/10 text-textMuted opacity-50'
+                      }`}
                   >
-                    <Brain className="w-4 h-4" /> Analisar
+                    <Activity className="w-4 h-4" /> ONLINE
+                  </button>
+                  <button
+                    onClick={() => {
+                      const current = draftSettings?.company?.atendimento || { online: true };
+                      updateDraft('company', 'atendimento', { ...current, online: !current.online });
+                    }}
+                    className={`flex items-center gap-3 px-6 py-3 rounded-xl font-bold transition-all ${(draftSettings?.company?.atendimento?.online === false)
+                      ? 'bg-red-500 text-white shadow-[0_0_20px_rgba(239,68,68,0.3)]'
+                      : 'bg-white/10 text-textMuted opacity-50'
+                      }`}
+                  >
+                    <RefreshCw className="w-4 h-4" /> EM PAUSA
                   </button>
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3">
-                {fallbacks.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center space-y-4 opacity-50">
-                    <CheckCircle2 className="w-12 h-12 text-emerald-500" />
-                    <p className="text-sm font-medium">Tudo limpo por aqui!<br/>Nenhum fallback pendente.</p>
-                  </div>
-                ) : (
-                  fallbacks.map(f => (
-                    <div 
-                      key={f.id}
-                      onClick={() => {
-                        setSelectedFallbacks(prev => 
-                          prev.includes(f.id) ? prev.filter(id => id !== f.id) : [...prev, f.id]
-                        );
-                      }}
-                      className={`p-4 rounded-2xl border transition-all cursor-pointer group ${
-                        selectedFallbacks.includes(f.id) 
-                          ? 'bg-primary/10 border-primary/40' 
-                          : 'bg-white/5 border-white/5 hover:border-white/20'
-                      }`}
-                    >
-                      <div className="flex justify-between items-start gap-3">
-                        <div className="flex-1 space-y-1">
-                          <p className="text-white text-sm font-medium leading-relaxed italic">"{f.message}"</p>
-                          <div className="flex gap-2 flex-wrap pt-1">
-                            <span className="text-[10px] bg-white/5 px-2 py-0.5 rounded text-textMuted font-bold uppercase">{f.nome || 'Anônimo'}</span>
-                            {f.intent_guess && <span className="text-[10px] bg-amber-500/10 text-amber-500 px-2 py-0.5 rounded font-bold uppercase border border-amber-500/20">~ {f.intent_guess}</span>}
-                            <span className="text-[10px] text-textMuted py-0.5">{new Date(f.created_at).toLocaleTimeString()}</span>
-                          </div>
-                        </div>
-                        <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
-                          selectedFallbacks.includes(f.id) ? 'bg-primary border-primary' : 'border-white/20 group-hover:border-white/40'
-                        }`}>
-                          {selectedFallbacks.includes(f.id) && <CheckCircle2 className="w-4 h-4 text-secondary" />}
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            {/* PAINEL B: SUGESTÕES DA IA */}
-            <div className="glass-panel p-8 rounded-3xl border border-white/5 space-y-6 flex flex-col h-[700px]">
-              <div>
-                <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                  <Zap className="w-5 h-5 text-primary" /> Sugestões de Evolução
-                </h3>
-                <p className="text-xs text-textMuted uppercase font-bold tracking-widest mt-1">
-                  Aprovação manual necessária
-                </p>
-              </div>
-
-              <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-4">
-                {suggestions.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center space-y-4 opacity-50">
-                    <Brain className="w-12 h-12 text-primary animate-pulse" />
-                    <p className="text-sm font-medium">Selecione mensagens à esquerda<br/>e clique em "Analisar" para gerar sugestões.</p>
-                  </div>
-                ) : (
-                  suggestions.map(s => (
-                    <div key={s.id} className="bg-white/5 rounded-3xl border border-white/5 overflow-hidden flex flex-col">
-                      <div className="p-6 space-y-4">
-                        <div className="flex justify-between items-center">
-                          <div className="flex items-center gap-2">
-                            <div className="h-2 w-24 bg-white/10 rounded-full overflow-hidden">
-                              <div className="h-full bg-primary" style={{ width: `${s.confidence * 100}%` }} />
-                            </div>
-                            <span className="text-[10px] font-black text-primary">{Math.round(s.confidence * 100)}% CONFIDENCE</span>
-                          </div>
-                          <span className="text-[10px] bg-white/5 px-2 py-0.5 rounded text-textMuted font-bold uppercase">{s.suggestion_type}</span>
-                        </div>
-
-                        <div className="space-y-1">
-                          <h4 className="text-white font-bold text-sm uppercase flex items-center gap-2">
-                            {s.suggestion_type === 'keyword' ? <PlusCircle className="w-4 h-4 text-emerald-500" /> : <Settings2 className="w-4 h-4 text-amber-500" />}
-                            {s.target_intent}
-                          </h4>
-                          <p className="text-textMuted text-xs leading-relaxed">{s.suggestion}</p>
-                        </div>
-
-                        {s.payload?.gatilhos && (
-                          <div className="flex flex-wrap gap-2 pt-2">
-                            {s.payload.gatilhos.map(g => (
-                              <span key={g} className="text-[10px] bg-primary/10 border border-primary/20 text-primary px-2 py-1 rounded-lg font-bold italic">"{g}"</span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 border-t border-white/5">
-                        <button 
-                          onClick={() => handleDismissSuggestion(s.id)}
-                          className="py-4 text-[10px] font-black uppercase tracking-widest text-textMuted hover:bg-red-500/10 hover:text-red-400 transition-all border-r border-white/5"
-                        >
-                          Descartar
-                        </button>
-                        <button 
-                          onClick={() => handleApplySuggestion(s.id)}
-                          className="py-4 text-[10px] font-black uppercase tracking-widest text-emerald-400 hover:bg-emerald-500/10 transition-all"
-                        >
-                          Aprovar e Aplicar
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* PAINEL C: PLANTÃO DE ATENDIMENTO (HUMAN TOGGLE) 🎧 */}
-          <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-8 bg-gradient-to-br from-white/[0.02] to-transparent">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-              <div className="space-y-2">
-                 <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
-                   <Monitor className="w-7 h-7 text-primary" /> Plantão de Atendimento
-                 </h3>
-                 <p className="text-textMuted text-sm">Controle manualmente se o atendimento humano está ativo ou em pausa.</p>
-              </div>
-              
-              <div className="flex items-center gap-4 bg-white/5 p-2 rounded-2xl border border-white/5">
-                <button 
-                  onClick={() => {
-                    const current = draftSettings?.company?.atendimento || { online: true };
-                    updateDraft('company', 'atendimento', { ...current, online: !current.online });
-                  }}
-                  className={`flex items-center gap-3 px-6 py-3 rounded-xl font-bold transition-all ${
-                    (draftSettings?.company?.atendimento?.online !== false)
-                      ? 'bg-emerald-500 text-secondary shadow-[0_0_20px_rgba(16,185,129,0.3)]'
-                      : 'bg-white/10 text-textMuted opacity-50'
-                  }`}
-                >
-                  <Activity className="w-4 h-4" /> ONLINE
-                </button>
-                <button 
-                  onClick={() => {
-                    const current = draftSettings?.company?.atendimento || { online: true };
-                    updateDraft('company', 'atendimento', { ...current, online: !current.online });
-                  }}
-                  className={`flex items-center gap-3 px-6 py-3 rounded-xl font-bold transition-all ${
-                    (draftSettings?.company?.atendimento?.online === false)
-                      ? 'bg-red-500 text-white shadow-[0_0_20px_rgba(239,68,68,0.3)]'
-                      : 'bg-white/10 text-textMuted opacity-50'
-                  }`}
-                >
-                  <RefreshCw className="w-4 h-4" /> EM PAUSA
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-               <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="space-y-4">
                   <label className="text-xs font-bold text-emerald-400 uppercase tracking-widest px-1 flex items-center gap-2">
                     <CheckCircle2 className="w-3 h-3" /> Resposta (Quando Online)
                   </label>
-                  <textarea 
+                  <textarea
                     rows={4}
                     value={draftSettings?.company?.atendimento?.msg_disponivel || ''}
                     onChange={(e) => {
@@ -1679,12 +2299,12 @@ export default function Settings() {
                     placeholder="Ex: Já avisei meus especialistas, aguarde um momento..."
                     className="w-full bg-white/5 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
                   />
-               </div>
-               <div className="space-y-4">
+                </div>
+                <div className="space-y-4">
                   <label className="text-xs font-bold text-red-400 uppercase tracking-widest px-1 flex items-center gap-2">
                     <Activity className="w-3 h-3" /> Resposta (Quando em Pausa)
                   </label>
-                  <textarea 
+                  <textarea
                     rows={4}
                     value={draftSettings?.company?.atendimento?.msg_indisponivel || ''}
                     onChange={(e) => {
@@ -1694,120 +2314,141 @@ export default function Settings() {
                     placeholder="Ex: No momento estamos em pausa, deixe sua dúvida..."
                     className="w-full bg-white/5 border border-white/5 rounded-2xl px-5 py-4 focus:outline-none focus:border-red-500/50 text-white text-sm"
                   />
-               </div>
-            </div>
-            
-            <div className="flex justify-end pt-4">
-              <SaveButton category="company" />
-            </div>
-          </div>
-
-          {/* PAINEL D: EDITOR DE INTENÇÕES */}
-          <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-8">
-            <div className="flex justify-between items-end">
-              <div className="space-y-2">
-                 <h3 className="text-2xl font-black text-white uppercase tracking-tighter">Editor de Intenções</h3>
-                 <p className="text-textMuted text-sm">Gerencie os gatilhos que acionam cada resposta do bot.</p>
+                </div>
               </div>
-              <SaveButton category="intents" />
+
+              <div className="flex justify-end pt-4">
+                <SaveButton category="company" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
-               {/* Lista de Intents - SIDEBAR ESTILIZADA */}
-               <div className="space-y-4">
+            {/* PAINEL D: EDITOR DE INTENÇÕES */}
+            <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-8">
+              <div className="flex justify-between items-end">
+                <div className="space-y-2">
+                  <h3 className="text-2xl font-black text-white uppercase tracking-tighter">Editor de Intenções</h3>
+                  <p className="text-textMuted text-sm">Gerencie os gatilhos que acionam cada resposta do bot.</p>
+                </div>
+                <SaveButton category="intents" savingStatus={savingStatus} settings={settings} draftSettings={draftSettings} onSave={handleSaveSection} />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
+                {/* Lista de Intents - SIDEBAR ESTILIZADA */}
+                <div className="space-y-4">
                   <label className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] px-1 italic">Selecione o Contexto</label>
                   <div className="space-y-2 max-h-[450px] overflow-y-auto pr-2 custom-scrollbar">
-                     {draftSettings?.intents && Object.keys(draftSettings.intents).filter(k => k !== 'principal').map(key => (
-                        <button 
-                           key={key}
-                           onClick={() => setActiveIntentKey(key)}
-                           className={`w-full text-left px-6 py-5 rounded-[1.5rem] border transition-all flex items-center justify-between group ${
-                              activeIntentKey === key 
-                                ? 'bg-emerald-500 border-emerald-500 text-secondary shadow-[0_10px_30px_rgba(16,185,129,0.2)]' 
-                                : 'bg-white/5 border-white/5 text-textMuted hover:border-white/10'
-                           }`}
-                        >
-                           <span className={`font-bold text-[10px] uppercase tracking-[0.2em] ${activeIntentKey === key ? 'text-secondary' : 'text-textMuted'}`}>
-                              {key.replace(/_/g, ' ')}
-                           </span>
-                           <ChevronRight className={`w-4 h-4 transition-all ${activeIntentKey === key ? 'translate-x-1 opacity-100' : 'opacity-0 -translate-x-2'}`} />
-                        </button>
-                     ))}
+                    {draftSettings?.intents && Object.keys(draftSettings.intents).filter(k => k !== 'principal').map(key => (
+                      <button
+                        key={key}
+                        onClick={() => setActiveIntentKey(key)}
+                        className={`w-full text-left px-6 py-5 rounded-[1.5rem] border transition-all flex items-center justify-between group ${activeIntentKey === key
+                          ? 'bg-emerald-500 border-emerald-500 text-secondary shadow-[0_10px_30px_rgba(16,185,129,0.2)]'
+                          : 'bg-white/5 border-white/5 text-textMuted hover:border-white/10'
+                          }`}
+                      >
+                        <span className={`font-bold text-[10px] uppercase tracking-[0.2em] ${activeIntentKey === key ? 'text-secondary' : 'text-textMuted'}`}>
+                          {key.replace(/_/g, ' ')}
+                        </span>
+                        <ChevronRight className={`w-4 h-4 transition-all ${activeIntentKey === key ? 'translate-x-1 opacity-100' : 'opacity-0 -translate-x-2'}`} />
+                      </button>
+                    ))}
                   </div>
-               </div>
+                </div>
 
-               {/* Editor de Gatilhos - PAINEL ESTILIZADO */}
-               <div className="lg:col-span-2 space-y-6">
+                {/* Editor de Gatilhos - PAINEL ESTILIZADO */}
+                <div className="lg:col-span-2 space-y-6">
                   {activeIntentKey ? (
                     <div className="space-y-6 animate-in slide-in-from-right-4 duration-500">
                       <div className="bg-white/[0.02] p-10 rounded-[3rem] border border-white/5 space-y-10">
                         {/* Seção de Gatilhos */}
                         <div className="space-y-5">
-                           <label className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] px-1 italic">
-                              Gatilhos para: {activeIntentKey.replace(/_/g, ' ').toUpperCase()}
-                           </label>
-                           <div className="flex flex-wrap gap-3 p-8 bg-black/40 rounded-[2rem] border border-white/5 min-h-[140px] items-start shadow-inner">
-                              {draftSettings.intents[activeIntentKey]?.gatilhos?.map((g, idx) => (
-                                 <div key={idx} className="flex items-center gap-3 bg-white/5 border border-white/10 pl-6 pr-4 py-3 rounded-2xl text-xs group hover:bg-white/10 transition-all cursor-default">
-                                    <span className="text-white/70 font-medium lowercase italic tracking-wide">{g}</span>
-                                    <button 
-                                      onClick={() => {
-                                        const newGatilhos = draftSettings.intents[activeIntentKey].gatilhos.filter((_, i) => i !== idx);
-                                        updateDraft('intents', `${activeIntentKey}.gatilhos`, newGatilhos);
-                                      }}
-                                      className="text-white/20 hover:text-red-400 transition-all text-xl leading-none flex items-center justify-center w-5 h-5 rounded-full hover:bg-red-500/10"
-                                    >
-                                       ×
-                                    </button>
-                                 </div>
-                              ))}
-                              <button 
-                                onClick={() => {
-                                  const nova = prompt('Digite a nova palavra ou frase gatilho:');
-                                  if (nova) {
-                                    const current = draftSettings.intents[activeIntentKey].gatilhos || [];
-                                    updateDraft('intents', `${activeIntentKey}.gatilhos`, [...new Set([...current, nova.toLowerCase().trim()])]);
-                                  }
-                                }}
-                                className="flex items-center gap-2 px-6 py-3 rounded-2xl border border-dashed border-white/10 text-[10px] font-black uppercase tracking-[0.2em] text-textMuted hover:border-emerald-500/50 hover:text-emerald-500 hover:bg-emerald-500/5 transition-all"
-                              >
-                                 <PlusCircle className="w-3 h-3" /> Adicionar
-                              </button>
-                           </div>
+                          <label className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] px-1 italic">
+                            Gatilhos para: {activeIntentKey.replace(/_/g, ' ').toUpperCase()}
+                          </label>
+                          <div className="flex flex-wrap gap-3 p-8 bg-black/40 rounded-[2rem] border border-white/5 min-h-[140px] items-start shadow-inner">
+                            {draftSettings.intents[activeIntentKey]?.gatilhos?.map((g, idx) => (
+                              <div key={idx} className="flex items-center gap-3 bg-white/5 border border-white/10 pl-6 pr-4 py-3 rounded-2xl text-xs group hover:bg-white/10 transition-all cursor-default">
+                                <span className="text-white/70 font-medium lowercase italic tracking-wide">{g}</span>
+                                <button
+                                  onClick={() => {
+                                    const newGatilhos = draftSettings.intents[activeIntentKey].gatilhos.filter((_, i) => i !== idx);
+                                    updateDraft('intents', `${activeIntentKey}.gatilhos`, newGatilhos);
+                                  }}
+                                  className="text-white/20 hover:text-red-400 transition-all text-xl leading-none flex items-center justify-center w-5 h-5 rounded-full hover:bg-red-500/10"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              onClick={() => {
+                                const nova = prompt('Digite a nova palavra ou frase gatilho:');
+                                if (nova) {
+                                  const current = draftSettings.intents[activeIntentKey].gatilhos || [];
+                                  updateDraft('intents', `${activeIntentKey}.gatilhos`, [...new Set([...current, nova.toLowerCase().trim()])]);
+                                }
+                              }}
+                              className="flex items-center gap-2 px-6 py-3 rounded-2xl border border-dashed border-white/10 text-[10px] font-black uppercase tracking-[0.2em] text-textMuted hover:border-emerald-500/50 hover:text-emerald-500 hover:bg-emerald-500/5 transition-all"
+                            >
+                              <PlusCircle className="w-3 h-3" /> Adicionar
+                            </button>
+                          </div>
                         </div>
 
                         {/* Seção de Ação */}
                         <div className="space-y-5">
-                           <label className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] px-1 italic">Ação Executada</label>
-                           <div className="px-8 py-6 bg-black/60 rounded-[1.5rem] border border-white/5 text-[10px] text-white/40 font-mono uppercase tracking-[0.3em] flex items-center justify-between shadow-inner">
-                              <span>{draftSettings.intents[activeIntentKey]?.acao || 'NENHUMA (INFORMATIVA)'}</span>
-                              <div className="w-2 h-2 rounded-full bg-emerald-500/20 animate-pulse" />
-                           </div>
+                          <label className="text-[10px] font-black text-textMuted uppercase tracking-[0.2em] px-1 italic">Ação Executada</label>
+                          <div className="px-8 py-6 bg-black/60 rounded-[1.5rem] border border-white/5 text-[10px] text-white/40 font-mono uppercase tracking-[0.3em] flex items-center justify-between shadow-inner">
+                            <span>{draftSettings.intents[activeIntentKey]?.acao || 'NENHUMA (INFORMATIVA)'}</span>
+                            <div className="w-2 h-2 rounded-full bg-emerald-500/20 animate-pulse" />
+                          </div>
                         </div>
                       </div>
                     </div>
                   ) : (
                     <div className="h-full min-h-[400px] flex flex-col items-center justify-center text-center space-y-6 opacity-20 group">
-                       <div className="p-8 rounded-full bg-white/5 border border-white/5 group-hover:scale-110 transition-transform duration-700">
-                          <Sliders className="w-16 h-16 text-white" />
-                       </div>
-                       <p className="font-black uppercase tracking-[0.3em] text-[10px] italic">Selecione uma intenção para editar</p>
+                      <div className="p-8 rounded-full bg-white/5 border border-white/5 group-hover:scale-110 transition-transform duration-700">
+                        <Sliders className="w-16 h-16 text-white" />
+                      </div>
+                      <p className="font-black uppercase tracking-[0.3em] text-[10px] italic">Selecione uma intenção para editar</p>
                     </div>
                   )}
-               </div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* NOVOS COMPONENTES ISOLADOS (SEM PERDA DE FOCO) */}
+        <ProfessionalModal
+          show={showProfModal}
+          onClose={handleCloseProfModal}
+          onSave={handleSaveProfessional}
+          editingItem={editingItem}
+          onDelete={handleDeleteItem}
+          form={profForm}
+          setForm={setProfForm}
+        />
+
+        <ServiceModal
+          show={showServiceModal}
+          onClose={handleCloseServiceModal}
+          onSave={handleSaveService}
+          editingItem={editingItem}
+          form={serviceForm}
+          setForm={setServiceForm}
+        />
+
+
+      </div>
 
       {/* PAINEL GLOBAL: MENSAGENS DE SISTEMA */}
       {systemMessage && (
         <div className="fixed bottom-10 right-10 z-[100] animate-in slide-in-from-right-10 duration-500">
-          <div className={`p-6 rounded-[2rem] border shadow-2xl flex items-center gap-4 min-w-[300px] ${
-            systemMessage.type === 'success' ? 'bg-emerald-500 border-emerald-400 text-secondary' :
+          <div className={`p-6 rounded-[2rem] border shadow-2xl flex items-center gap-4 min-w-[300px] ${systemMessage.type === 'success' ? 'bg-emerald-500 border-emerald-400 text-secondary' :
             systemMessage.type === 'error' ? 'bg-red-500 border-red-400 text-white' :
-            'bg-primary border-primary/20 text-secondary'
-          }`}>
+              'bg-primary border-primary/20 text-secondary'
+            }`}>
             <div className="p-2 bg-white/20 rounded-xl">
               {systemMessage.type === 'success' ? <CheckCircle2 className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
             </div>
@@ -1816,12 +2457,11 @@ export default function Settings() {
               <p className="text-sm font-bold">{systemMessage.text}</p>
             </div>
             <button onClick={() => setSystemMessage(null)} className="ml-auto p-2 hover:bg-white/10 rounded-lg transition-all">
-               ×
+              ×
             </button>
           </div>
         </div>
       )}
-      </div>
     </div>
   );
 }

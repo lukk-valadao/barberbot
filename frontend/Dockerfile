@@ -39,6 +39,13 @@ RUN echo 'server { \
         proxy_set_header X-Forwarded-Proto $scheme; \
     } \
     \
+    # Proxy para Assets (Imagens do Bot) \
+    location /bot_assets { \
+        proxy_pass http://api:3001; \
+        proxy_set_header Host $host; \
+        proxy_cache_bypass $http_upgrade; \
+    } \
+    \
     location / { \
         root /usr/share/nginx/html; \
         index index.html index.htm; \

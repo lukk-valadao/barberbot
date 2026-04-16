@@ -9,13 +9,14 @@ class AvailabilityService {
     this.configs = configs;
   }
 
-  getServices() {
-    return Array.isArray(this.configs.services?.lista) ? this.configs.services.lista.filter(s => s?.ativo !== false) : [];
+  async getServices() {
+    // Agora busca direto do banco de dados (tabela services)
+    return await db.getServices(true);
   }
 
-  getProfessionals() {
-    const configured = Array.isArray(this.configs.company?.staff) ? this.configs.company.staff : [];
-    return configured.filter(p => p?.ativo !== false);
+  async getProfessionals() {
+    // Agora busca direto do banco de dados (tabela professionals)
+    return await db.getProfessionals(true);
   }
 
   getBookingRules() {
@@ -64,20 +65,21 @@ class AvailabilityService {
   }
 
   async getAvailabilityForDate({ service, date, professionalId = null }) {
-    const professionals = this.getProfessionals();
+    const allProfessionals = await this.getProfessionals();
     const bookingRules = this.getBookingRules();
     const intervalMin = bookingRules.slot_interval_min || 30;
-    const dayHours = this.getBusinessHours()[this.getWeekdayKey(date)] || [];
+    const globalDayHours = this.getBusinessHours()[this.getWeekdayKey(date)] || [];
 
-    if (!service || dayHours.length === 0) return [];
+    if (!service) return [];
 
     const dateStr = date.toISOString().split('T')[0];
+    const weekday = this.getWeekdayKey(date);
     const appointments = await db.getAppointmentsByDateRange(dateStr, dateStr);
     const blockedSlots = await db.getBlockedSlotsByDateRange(dateStr, dateStr);
 
     const eligibleProfessionals = professionalId
-      ? professionals.filter(p => p.id === professionalId)
-      : professionals.filter(p => {
+      ? allProfessionals.filter(p => p.id === professionalId)
+      : allProfessionals.filter(p => {
           if (!Array.isArray(service.professionals) || service.professionals.length === 0) return true;
           return service.professionals.includes(p.id);
         });
@@ -89,14 +91,21 @@ class AvailabilityService {
     const slots = [];
 
     for (const professional of eligibleProfessionals) {
+      // REGRA: Prioriza o horário individual do barbeiro, senão usa o global da empresa
+      const profHours = professional.working_hours?.[weekday] || [];
+      const dayHours = profHours.length > 0 ? profHours : globalDayHours;
+
+      if (dayHours.length === 0) continue;
+
       for (const range of dayHours) {
         const [start, end] = range.split('-');
-        const generated = this.generateSlotsForRange(start, end, intervalMin, service.duracao_min || intervalMin);
+        const generated = this.generateSlotsForRange(start, end, intervalMin, service.duration_min || service.duracao_min || intervalMin);
 
         for (const slot of generated) {
           const slotStartDate = new Date(`${dateStr}T${slot.start}:00`);
           if (slotStartDate < minStartTime) continue;
 
+          // Conflito com agendamentos existentes
           const hasAppointmentConflict = appointments.some(appointment => {
             if (appointment.professional_id !== professional.id) return false;
             return this.overlaps(slot.start, slot.end, appointment.appointment_time, appointment.end_time);
@@ -104,6 +113,7 @@ class AvailabilityService {
 
           if (hasAppointmentConflict) continue;
 
+          // Conflito com bloqueios manuais
           const hasBlockConflict = blockedSlots.some(block => {
             if (block.professional_id && block.professional_id !== professional.id) return false;
             return this.overlaps(slot.start, slot.end, block.start_time, block.end_time);
@@ -116,7 +126,7 @@ class AvailabilityService {
             start: slot.start,
             end: slot.end,
             professionalId: professional.id,
-            professionalName: professional.nome || professional.name,
+            professionalName: professional.name || professional.nome,
           });
         }
       }
@@ -162,7 +172,7 @@ class AvailabilityService {
   }
 
   async getQuickAvailableSlots({ limit = 5 }) {
-    const services = this.getServices();
+    const services = await this.getServices();
     if (services.length === 0) return [];
 
     const primaryService = services[0];

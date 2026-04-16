@@ -8,6 +8,31 @@ CREATE TABLE IF NOT EXISTS settings (
     UNIQUE (category, key)
 );
 
+CREATE TABLE IF NOT EXISTS professionals (
+    id            VARCHAR(50) PRIMARY KEY,
+    name          VARCHAR(100) NOT NULL,
+    role          VARCHAR(50) DEFAULT 'barbeiro',
+    specialties   JSONB NOT NULL DEFAULT '[]'::jsonb,
+    working_hours JSONB NOT NULL DEFAULT '{}'::jsonb,
+    active        BOOLEAN DEFAULT true,
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS services (
+    id            SERIAL PRIMARY KEY,
+    name          VARCHAR(100) NOT NULL,
+    description   TEXT,
+    price         NUMERIC(10,2) DEFAULT 0.0,
+    duration_min  INT DEFAULT 30,
+    category      VARCHAR(50) DEFAULT 'serviço',
+    active        BOOLEAN DEFAULT true,
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Tabela de Leads (Substitui reports/leads_*.json)
 CREATE TABLE IF NOT EXISTS leads (
     id VARCHAR(50) PRIMARY KEY,

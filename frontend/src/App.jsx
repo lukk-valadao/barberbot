@@ -7,7 +7,9 @@ import Leads from './pages/Leads';
 import Settings from './pages/Settings';
 import Flows from './pages/Flows';
 import Database from './pages/Database';
+import Gallery from './pages/Gallery';
 import SoundNotification from './components/SoundNotification';
+
 
 export default function App() {
   return (
@@ -23,7 +25,9 @@ export default function App() {
           <Route path="/flows" element={<Flows />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/database" element={<Database />} />
+          <Route path="/gallery" element={<Gallery />} />
         </Routes>
+
       </main>
     </div>
   );

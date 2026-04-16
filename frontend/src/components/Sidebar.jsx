@@ -1,6 +1,7 @@
+import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Users, MessageSquareText, Settings, Bot, Database, Calendar, DollarSign } from 'lucide-react';
-
+import { LayoutDashboard, Users, MessageSquareText, Settings, Bot, Database, Calendar, DollarSign, Image } from 'lucide-react';
+import { API_URL, fetchWithAuth } from '../api';
 
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -10,6 +11,24 @@ function cx(...inputs) {
 }
 
 export function Sidebar() {
+  const [logo, setLogo] = useState("/logo-full.png");
+
+  useEffect(() => {
+    fetchWithAuth(`${API_URL}/api/settings`)
+      .then(r => r.json())
+      .then(d => {
+        // Busca a logo em múltiplos lugares possíveis para garantir compatibilidade
+        const logoUrl = d.company?.empresa?.dash_logo_url || 
+                        d.company?.principal?.dash_logo_url || 
+                        d.company?.principal?.empresa?.dash_logo_url;
+        
+        if (logoUrl) {
+          setLogo(`${API_URL.replace('/api', '')}${logoUrl}`);
+        }
+      })
+      .catch(e => console.error('Erro ao carregar logo no sidebar:', e));
+  }, []);
+
   const links = [
     { to: '/', icon: LayoutDashboard, label: 'Visão Geral' },
     { to: '/appointments', icon: Calendar, label: 'Agendamentos' },
@@ -18,14 +37,14 @@ export function Sidebar() {
 
     { to: '/flows', icon: MessageSquareText, label: 'Fluxos & Respostas' },
     { to: '/database', icon: Database, label: 'Banco de Dados' },
-    { to: '/settings', icon: Settings, label: 'Configurações do Bot' },
+    { to: '/gallery', icon: Image, label: 'Galeria de Cortes' },
+    { to: '/settings', icon: Settings, label: 'Configurações' },
   ];
-
 
   return (
     <aside className="w-64 glass-panel border-r border-border h-screen sticky top-0 flex flex-col transition-all duration-300">
       <div className="p-6 flex items-center gap-3">
-        <img src="/logo-full.png" alt="Whatabotz" className="h-10 w-auto drop-shadow-md" />
+        <img src={logo} alt="Whatabotz" className="h-10 w-auto drop-shadow-md object-contain" />
       </div>
 
       <nav className="flex-1 px-4 mt-6 space-y-2">
@@ -54,3 +73,4 @@ export function Sidebar() {
     </aside>
   );
 }
+

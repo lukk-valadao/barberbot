@@ -13,6 +13,7 @@ const { exec } = require('child_process');
 const crypto = require('crypto');
 
 const app = express();
+app.set('trust proxy', true); // Essencial para Nginx Proxy
 const port = process.env.PORT || 3001;
 const frontendPort = process.env.HOST_PORT_FRONTEND || '3000';
 
@@ -71,7 +72,11 @@ const exportLimiter = rateLimit({
 
 app.use(generalLimiter);
 
-app.use(express.json({ limit: '1mb' })); // Limita tamanho do body
+app.use(express.json({ limit: '10mb' })); // Aumentado para suportar upload de base64
+
+// === SERVIR ARQUIVOS ESTÁTICOS (GALERIA E LOGO) ===
+app.use('/bot_assets', express.static('/app/bot_assets'));
+
 
 const pool = new Pool({
     user: process.env.DB_USER || 'whatabotz',
@@ -138,6 +143,93 @@ async function ensureLegacyTables() {
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     `);
+
+    // Gestão Unidade: Profissionais e Serviços
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS professionals (
+            id            VARCHAR(50) PRIMARY KEY,
+            name          VARCHAR(100) NOT NULL,
+            role          VARCHAR(50) DEFAULT 'barbeiro',
+            specialties   JSONB NOT NULL DEFAULT '[]'::jsonb,
+            working_hours JSONB NOT NULL DEFAULT '{}'::jsonb,
+            active        BOOLEAN DEFAULT true,
+            metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS services (
+            id            SERIAL PRIMARY KEY,
+            name          VARCHAR(100) NOT NULL,
+            description   TEXT,
+            price         NUMERIC(10,2) DEFAULT 0.0,
+            duration_min  INT DEFAULT 30,
+            category      VARCHAR(50) DEFAULT 'serviço',
+            active        BOOLEAN DEFAULT true,
+            metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    // Migração automática de dados legados (settings JSON -> Tabelas Dedicadas)
+    try {
+        const profsRes = await pool.query('SELECT COUNT(*) FROM professionals');
+        if (parseInt(profsRes.rows[0].count) === 0) {
+            console.log('🔄 Migrando profissionais do settings JSON para tabela dedicada...');
+            const staffData = await pool.query("SELECT value FROM settings WHERE category='company' AND key='staff'");
+            if (staffData.rows.length > 0 && Array.isArray(staffData.rows[0].value)) {
+                for (const p of staffData.rows[0].value) {
+                    await pool.query(
+                        'INSERT INTO professionals (id, name, role, specialties, active) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
+                        [p.id, p.nome, p.cargo || 'barbeiro', JSON.stringify(p.especialidades || []), p.ativo !== false]
+                    );
+                }
+            }
+        }
+
+        const servsRes = await pool.query('SELECT COUNT(*) FROM services');
+        if (parseInt(servsRes.rows[0].count) === 0) {
+            console.log('🔄 Migrando serviços do settings JSON para tabela dedicada...');
+            const servsData = await pool.query("SELECT value FROM settings WHERE category='services' AND key='lista'");
+            if (servsData.rows.length > 0 && Array.isArray(servsData.rows[0].value)) {
+                for (const s of servsData.rows[0].value) {
+                    await pool.query(
+                        'INSERT INTO services (name, description, price, duration_min, active) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
+                        [s.nome, s.descricao || '', s.valor || 0, s.duracao_min || 30, s.ativo !== false]
+                    );
+                }
+            }
+        }
+    // Triggers para updated_at automático
+    await pool.query(`
+        CREATE OR REPLACE FUNCTION set_updated_at() RETURNS TRIGGER AS $$
+        BEGIN
+            NEW.updated_at = CURRENT_TIMESTAMP;
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+    `);
+
+    const tables = ['professionals', 'services'];
+    for (const table of tables) {
+        await pool.query(`
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_${table}_updated_at') THEN
+                    CREATE TRIGGER trg_${table}_updated_at
+                    BEFORE UPDATE ON ${table}
+                    FOR EACH ROW
+                    EXECUTE FUNCTION set_updated_at();
+                END IF;
+            END $$;
+        `);
+    }
+  } catch (err) {
+    console.error('[DATABASE MIGRATION ERROR]', err.message);
+  }
 }
 
 async function getComposeContainer(serviceName) {
@@ -471,8 +563,124 @@ app.get('/api/finance/stats', async (req, res) => {
         console.error('[DATABASE ERROR]', err.message);
         res.status(500).json({ error: 'Failed to fetch financial stats' });
     }
+});// === ROUTES FOR PROFESSIONALS ===
+app.get('/api/professionals', async (req, res) => {
+    try {
+        const result = await pool.query('SELECT * FROM professionals ORDER BY name ASC');
+        res.json(result.rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch professionals' });
+    }
 });
 
+app.post('/api/professionals', async (req, res) => {
+    const { id, name, role, specialties, active, working_hours, metadata } = req.body;
+    if (!id || !name) return res.status(400).json({ error: 'ID and Name are required' });
+    try {
+        const result = await pool.query(
+            'INSERT INTO professionals (id, name, role, specialties, active, working_hours, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+            [id, name, role || 'barbeiro', JSON.stringify(specialties || []), active !== false, JSON.stringify(working_hours || {}), JSON.stringify(metadata || {})]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to create professional' });
+    }
+});
+
+app.put('/api/professionals/:id', async (req, res) => {
+    const { name, role, specialties, active, working_hours, metadata } = req.body;
+    try {
+        const result = await pool.query(
+            'UPDATE professionals SET name = $1, role = $2, specialties = $3, active = $4, working_hours = $5, metadata = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING *',
+            [name, role, JSON.stringify(specialties || []), active, JSON.stringify(working_hours || {}), JSON.stringify(metadata || {}), req.params.id]
+        );
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Professional not found' });
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to update professional' });
+    }
+});
+
+app.delete('/api/professionals/:id', async (req, res) => {
+    try {
+        const result = await pool.query('DELETE FROM professionals WHERE id = $1', [req.params.id]);
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Professional not found' });
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to delete professional' });
+    }
+});
+
+// === ROUTES FOR SERVICES ===
+app.get('/api/services', async (req, res) => {
+    try {
+        const { activeOnly } = req.query;
+        let query = 'SELECT * FROM services';
+        if (activeOnly === 'true') query += ' WHERE active = true';
+        query += ' ORDER BY category ASC, name ASC';
+        const result = await pool.query(query);
+        res.json(result.rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch services' });
+    }
+});
+
+app.post('/api/services', async (req, res) => {
+    const { name, description, price, duration_min, category, active, metadata } = req.body;
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    try {
+        const result = await pool.query(
+            'INSERT INTO services (name, description, price, duration_min, category, active, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+            [name, description, price || 0, duration_min || 30, category || 'serviço', active !== false, JSON.stringify(metadata || {})]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to create service' });
+    }
+});
+
+app.put('/api/services/:id', async (req, res) => {
+    const { name, description, price, duration_min, category, active, metadata } = req.body;
+    try {
+        const result = await pool.query(
+            'UPDATE services SET name = $1, description = $2, price = $3, duration_min = $4, category = $5, active = $6, metadata = $7, updated_at = CURRENT_TIMESTAMP WHERE id = $8 RETURNING *',
+            [name, description, price, duration_min, category, active, JSON.stringify(metadata || {}), req.params.id]
+        );
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Service not found' });
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to update service' });
+    }
+});
+
+app.delete('/api/services/:id', async (req, res) => {
+    try {
+        const result = await pool.query('DELETE FROM services WHERE id = $1', [req.params.id]);
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Service not found' });
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to delete service' });
+    }
+});
+
+app.delete('/api/leads/:id', async (req, res) => {
+    try {
+        const result = await pool.query('DELETE FROM leads WHERE id = $1', [req.params.id]);
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Lead not found' });
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to delete lead' });
+    }
+});
 
 
 // === ROUTES FOR METRICS (COM PAGINAÇÃO) ===
@@ -513,20 +721,31 @@ app.get('/api/settings', async (req, res) => {
 // Atualiza uma configuração específica (COM VALIDAÇÃO)
 app.put('/api/settings/:category/:key', async (req, res) => {
     const { category, key } = req.params;
-    const value = req.body.value;
+    let { value } = req.body;
 
-    // Validação de input
-    if (!validateCategory(category)) {
-        return res.status(400).json({ error: `Invalid category: ${category}. Allowed: ${VALID_CATEGORIES.join(', ')}` });
-    }
-    if (!validateKey(key)) {
-        return res.status(400).json({ error: 'Invalid key format. Use alphanumeric and underscores only (max 50 chars).' });
-    }
-    if (value === undefined) {
-        return res.status(400).json({ error: 'Value is required' });
+    // Listagem de categorias permitidas para escrita via API
+    const VALID_CATEGORIES = ['company', 'menu', 'services', 'intents', 'ai', 'triggers', 'messages', 'flows', 'gallery'];
+    if (!VALID_CATEGORIES.includes(category)) {
+        return res.status(400).json({ error: `Invalid category: ${category}.` });
     }
 
     try {
+        // Suporte a upload de Logo customizada no Dashboard
+        if (category === 'company' && (key === 'empresa' || key === 'principal') && value?.newLogoBase64) {
+            const fileName = `logo_${Date.now()}.png`;
+            const dir = '/app/bot_assets/logo';
+            await fs.ensureDir(dir);
+            const filePath = path.join(dir, fileName);
+            
+            const base64Data = value.newLogoBase64.replace(/^data:image\/\w+;base64,/, "");
+            await fs.writeFile(filePath, base64Data, 'base64');
+            
+            value.dash_logo_url = `/bot_assets/logo/${fileName}`;
+
+            delete value.newLogoBase64;
+            console.log(`[LOGO UPLOAD] Logo salva com sucesso: ${value.dash_logo_url}`);
+        }
+
         const query = `
             INSERT INTO settings (category, key, value)
             VALUES ($1, $2, $3)
@@ -535,10 +754,57 @@ app.put('/api/settings/:category/:key', async (req, res) => {
                 updated_at = CURRENT_TIMESTAMP
         `;
         await pool.query(query, [category, key, JSON.stringify(value)]);
-        res.json({ success: true, message: 'Settings updated successfully' });
+        res.json({ success: true, message: 'Settings updated successfully', value });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Failed to update settings' });
+    }
+});
+
+// === GALLERY ENDPOINTS ===
+// Listar cortes
+app.get('/api/gallery/cortes', async (req, res) => {
+    try {
+        const result = await pool.query("SELECT value FROM settings WHERE category='gallery' AND key='cortes'");
+        res.json(result.rows[0]?.value || []);
+    } catch (err) {
+        console.error('Error fetching gallery:', err);
+        res.status(500).json({ error: 'Failed to fetch gallery.' });
+    }
+});
+
+// Salvar/Editar galeria completa (inclui processamento de imagem base64)
+app.post('/api/gallery/cortes', async (req, res) => {
+    const { cortes } = req.body; 
+
+    try {
+        // Processa imagens base64 se houver
+        const processedCortes = await Promise.all(cortes.map(async (corte) => {
+            if (corte.newImageBase64) {
+                const fileName = `corte_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.jpg`;
+                const dir = '/app/bot_assets/cortes';
+                await fs.ensureDir(dir);
+                const filePath = path.join(dir, fileName);
+                
+                // Remove header base64 (ex: data:image/jpeg;base64,)
+                const base64Data = corte.newImageBase64.replace(/^data:image\/\w+;base64,/, "");
+                await fs.writeFile(filePath, base64Data, 'base64');
+                
+                corte.imagem_url = `/bot_assets/cortes/${fileName}`;
+
+                delete corte.newImageBase64;
+            }
+            return corte;
+        }));
+
+        await pool.query(
+            "INSERT INTO settings (category, key, value) VALUES ('gallery', 'cortes', $1) ON CONFLICT (category, key) DO UPDATE SET value = $1",
+            [JSON.stringify(processedCortes)]
+        );
+        res.json({ success: true, cortes: processedCortes });
+    } catch (err) {
+        console.error('Error saving gallery:', err);
+        res.status(500).json({ error: 'Failed to save gallery.' });
     }
 });
 
@@ -1158,6 +1424,7 @@ app.get('/api/intelligence/fallbacks', async (req, res) => {
             `SELECT
                COUNT(*) FILTER (WHERE resolved = false) AS pending,
                COUNT(*) FILTER (WHERE resolved = true)  AS resolved_count,
+               (SELECT COUNT(*) FROM leads)             AS total_leads,
                COUNT(*)                                  AS total
              FROM fallback_logs`
         );

@@ -198,6 +198,19 @@ class DatabaseService {
         }
     }
 
+    async getServices(activeOnly = true) {
+        try {
+            const query = activeOnly
+                ? 'SELECT * FROM services WHERE active = true ORDER BY category ASC, name ASC'
+                : 'SELECT * FROM services ORDER BY category ASC, name ASC';
+            const result = await this.pool.query(query);
+            return result.rows;
+        } catch (error) {
+            console.error('Erro ao obter serviços do DB:', error.message);
+            return [];
+        }
+    }
+
     async getAppointmentsByDateRange(dateFrom, dateTo, { professionalId = null, statuses = ['scheduled', 'confirmed'] } = {}) {
         try {
             const params = [dateFrom, dateTo, statuses];

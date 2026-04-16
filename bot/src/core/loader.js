@@ -50,6 +50,22 @@ class ConfigLoader {
       // 4. Processa Fluxos Dinâmicos (Dicionário de JSONs)
       merged.flows = dbConfigs.flows || {};
 
+      // 5. Injeta dados VIVOS das tabelas dinâmicas (Dashboard) para garantir sincronia
+      try {
+        const dynamicServices = await db.getServices(true);
+        const dynamicStaff = await db.getProfessionals(true);
+
+        if (!merged.services) merged.services = {};
+        merged.services.lista = dynamicServices;
+
+        if (!merged.company) merged.company = {};
+        merged.company.staff = dynamicStaff;
+        
+        console.log(`✅ Sincronizados ${dynamicServices.length} serviços e ${dynamicStaff.length} profissionais do Dashboard.`);
+      } catch (err) {
+        console.warn('⚠️ Falha ao sincronizar dados dinâmicos do dashboard, usando fallback estático:', err.message);
+      }
+
       this.cache = merged;
       return merged;
     } catch (e) {

@@ -34,6 +34,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./keygen:/app/keygen
+      - ./bot/assets:/app/bot_assets
       - .:/app/host_project:ro
     networks:
       - whatabotz_net

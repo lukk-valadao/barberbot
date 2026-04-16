@@ -14,7 +14,7 @@ class BookingService {
   }
 
   async canUserCreateBooking(phoneId) {
-    const maxActiveBookings = this.getBookingRules().max_active_bookings_per_phone || 2;
+    const maxActiveBookings = this.getBookingRules().max_active_bookings_per_phone || 7;
     const activeBookings = await db.countActiveAppointmentsByPhone(phoneId);
     return {
       allowed: activeBookings < maxActiveBookings,
@@ -30,15 +30,15 @@ class BookingService {
       customer_phone: estado.contexto?.telefone || null,
       customer_email: estado.contexto?.email || null,
       service_id: service.id,
-      service_name: service.nome,
+      service_name: service.name || service.nome,
       professional_id: slot.professionalId,
       professional_name: slot.professionalName,
       appointment_date: slot.date,
       appointment_time: slot.start,
       end_time: slot.end,
-      duration_min: service.duracao_min,
-      price: service.valor || 0,
-      total_price: service.valor || 0,
+      duration_min: service.duration_min || service.duracao_min,
+      price: service.price || service.valor || 0,
+      total_price: service.price || service.valor || 0,
       source: 'whatsapp',
       notes: {
         fluxo: 'agendamento',
