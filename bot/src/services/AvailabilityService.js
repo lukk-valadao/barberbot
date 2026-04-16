@@ -84,7 +84,8 @@ class AvailabilityService {
           return service.professionals.includes(p.id);
         });
 
-    const now = new Date();
+    // 🕒 AJUSTE DE TIMEZONE: Garante que "agora" respeite o horário de São Paulo
+    const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
     const minNoticeHours = bookingRules.min_notice_hours || 0;
     const minStartTime = new Date(now.getTime() + minNoticeHours * 60 * 60 * 1000);
 
@@ -102,6 +103,7 @@ class AvailabilityService {
         const generated = this.generateSlotsForRange(start, end, intervalMin, service.duration_min || service.duracao_min || intervalMin);
 
         for (const slot of generated) {
+          // Garante que a comparação do slot também seja no contexto de data "local" simulada
           const slotStartDate = new Date(`${dateStr}T${slot.start}:00`);
           if (slotStartDate < minStartTime) continue;
 
@@ -171,16 +173,16 @@ class AvailabilityService {
     return slots.slice(0, limit);
   }
 
-  async getQuickAvailableSlots({ limit = 5 }) {
+  async getQuickAvailableSlots({ limit = 5, professionalId = null }) {
     const services = await this.getServices();
     if (services.length === 0) return [];
 
     const primaryService = services[0];
-    const dates = await this.getAvailableDates({ service: primaryService, limit: 3 });
+    const dates = await this.getAvailableDates({ service: primaryService, professionalId, limit: 3 });
     const quickSlots = [];
 
     for (const date of dates) {
-      const times = await this.getAvailableTimes({ service: primaryService, date: date.value, limit });
+      const times = await this.getAvailableTimes({ service: primaryService, date: date.value, professionalId, limit });
       for (const time of times) {
         quickSlots.push({
           date: date.value,

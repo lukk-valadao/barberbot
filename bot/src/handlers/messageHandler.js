@@ -106,6 +106,12 @@ class MessageHandler {
       maps: emp.maps_link || '-'
     };
 
+    // 🔥 CORREÇÃO: Suporte para templates aninhados (ex: {empresa.nome})
+    // Isso garante que tanto {empresa} quanto {empresa.nome} funcionem.
+    Object.entries(emp).forEach(([k, v]) => {
+      vars[`empresa.${k}`] = v;
+    });
+
     // --- BLOCO DINÂMICO DE SERVIÇOS E PREÇOS ---
     const servicosAtivos = this._getServicesList();
     vars.lista_servicos = servicosAtivos.length > 0 
@@ -388,8 +394,8 @@ class MessageHandler {
     );
   }
 
-  async _sendQuickAvailability(client, chatId) {
-    const quickSlots = await this.availabilityService.getQuickAvailableSlots({ limit: 5 });
+  async _sendQuickAvailability(client, chatId, professionalId = null) {
+    const quickSlots = await this.availabilityService.getQuickAvailableSlots({ limit: 5, professionalId });
     if (quickSlots.length === 0) {
       return this._send(client, chatId, 'No momento não encontrei horários disponíveis. Tente novamente em instantes ou fale com um atendente.');
     }
@@ -465,6 +471,16 @@ class MessageHandler {
     const booking = estado.contexto.booking || {};
     const services = this._getServicesList();
     const staff = this._getStaffList();
+    const textoLower = this._normalizar(texto);
+
+    // 🚪 ESCAPE HATCH: Permite sair do fluxo de agendamento se o usuário desejar
+    const escapeKeywords = ['atendimento', 'humano', 'cancelar', 'sair', 'parar', 'menu', 'voltar', 'especialista', 'ajuda'];
+    if (escapeKeywords.some(k => textoLower.includes(k))) {
+      this._clearBookingState(estado);
+      estado.fluxo_atual = null;
+      // Não damos return aqui para deixar o _processInternal processar a mensagem como uma intenção global
+      return; 
+    }
 
     if (!booking.serviceId) {
       const service = this._getServiceByInput(texto);
@@ -503,8 +519,22 @@ class MessageHandler {
 
     if (!booking.date) {
       const num = this._extrairNumero(texto);
-      const selectedDate = booking.dateOptions?.[Number(num) - 1];
+      let selectedDate = booking.dateOptions?.[Number(num) - 1];
+
+      // 🧠 NATURAL LANGUAGE: Suporte para "hoje"
+      if (!selectedDate && (textoLower.includes('hoje') || textoLower.includes('hj'))) {
+        selectedDate = booking.dateOptions?.[0]; // Assume que a primeira opção é a mais próxima (hoje)
+      }
+
       if (!selectedDate) {
+        // Se não entendeu a data, tenta verificar se é uma intenção global antes de repetir o prompt
+        const intencao = this.encontrarIntencao(texto);
+        if (intencao && intencao.acao !== 'iniciar_agendamento') {
+          this._clearBookingState(estado);
+          estado.fluxo_atual = null;
+          return; // Deixa o _processInternal lidar com a intenção
+        }
+
         const service = services.find(item => item.id === booking.serviceId);
         return this._sendBookingDateOptions(client, msg.from, estado, service, booking.professionalId);
       }
@@ -685,11 +715,18 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return regex.test(t);
     });
 
-    // 🔥 FLOW GUARD: Se estiver em um fluxo, ignoramos outras interrupções conversacionais
-    // EXCETO se a mensagem for EXATAMENTE um gatilho de identidade (ex: "quem é você?")
+    // 🔥 FLOW GUARD: Se estiver em um fluxo ou estágio contextual (ex: Menu), 
+    // ignoramos interrupções conversacionais genéricas (Sim, Ok, Obrigado) 
+    // para permitir que a IA ou o detector de Intenções trate o contexto.
+    const emEstagioContextual = ['menu', 'detalhes_servicos'].includes(estado.etapa) || estado.etapa?.startsWith('pos_');
     const numPalavrasOriginais = t.split(/\s+/).length;
-    if (estado.fluxo_atual || estado.aguardando_validacao) {
-       if (!intentMeta || numPalavrasOriginais > 3) return null;
+
+    if (estado.fluxo_atual || estado.aguardando_validacao || emEstagioContextual) {
+       // Só permitimos interceptar se for identidade (quem é você?), despedida ou saudação curta
+       const isSaudacaoCurta = numPalavrasOriginais <= 2 && dict.saudacoes.some(p => new RegExp(`\\b${this._normalizar(p)}\\b`, 'i').test(t));
+       const isDespedida = this._matchDespedida(texto);
+       
+       if (!intentMeta && !isSaudacaoCurta && !isDespedida) return null;
     }
     const nome = vars.nome;
     const numPalavras = t.split(/\s+/).length;
@@ -1320,9 +1357,12 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       const isGlobalSair = ['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar', 'menu', 'voltar'].includes(textoLower);
       if (!isGlobalSair) {
         if (estado.fluxo_atual === 'agendamento') {
-          return await this._processBookingFlow(client, msg, estado, texto);
+          const res = await this._processBookingFlow(client, msg, estado, texto);
+          if (res !== undefined) return res;
+          // Se retornou undefined, significa que deu "escape" para processar como intenção global abaixo
+        } else {
+          return await this.processarFluxo(client, msg, estado, texto, estado.fluxo_atual);
         }
-        return await this.processarFluxo(client, msg, estado, texto, estado.fluxo_atual);
       } else {
         estado.fluxo_atual = null;
         estado.etapa = 'menu';
@@ -1338,6 +1378,20 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         return this._send(client, msg.from, `🤖 *${match[1].nome}*\n\n${match[1].descricao || match[1].ideal_para}\n\n💡 Digite "2" para orçamento ou "menu" para voltar.`);
       }
       if (['menu', 'voltar'].includes(textoLower)) { estado.etapa = 'menu'; return this._enviarMenu(client, msg.from, estado); }
+    }
+
+    // 🆕 CONSULTA DISPONIBILIDADE ESPECÍFICA
+    if (estado.etapa === 'consulta_disponibilidade_barbeiro') {
+      const prof = this._getProfessionalByInput(texto);
+      if (prof) {
+        estado.etapa = 'menu';
+        return this._sendQuickAvailability(client, msg.from, prof.id);
+      }
+      if (['menu', 'voltar', 'cancelar'].includes(textoLower)) { 
+        estado.etapa = 'menu'; 
+        return this._enviarMenu(client, msg.from, estado); 
+      }
+      return this._send(client, msg.from, "Não entendi sua escolha. Por favor, digite o número do barbeiro ou 'cancelar'.");
     }
 
     // 8. INTENÇÕES
@@ -1380,6 +1434,18 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
 
       if (intencao.acao === 'consultar_horarios') {
+        const staff = this._getStaffList();
+        if (staff.length > 0) {
+          // Só enviamos a introdução se a intenção não tiver uma resposta própria configurada
+          if (!intencao.respostas || intencao.respostas.length === 0) {
+            await this._send(client, msg.from, "Beleza! Vou te mostrar os próximos horários livres.");
+          }
+          const prompt = "De qual barbeiro você quer ver a agenda?\n\n" + 
+            staff.map((p, i) => `${i + 1} - ${p.name || p.nome}`).join('\n') + 
+            `\n${staff.length + 1} - Todos`;
+          estado.etapa = 'consulta_disponibilidade_barbeiro';
+          return this._send(client, msg.from, prompt);
+        }
         return this._sendQuickAvailability(client, msg.from);
       }
 
@@ -1437,6 +1503,15 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
 
       if (action === 'consultar_horarios' || itemMenu?.node === 'horarios') {
+        const staff = this._getStaffList();
+        if (staff.length > 0) {
+          // REMOVIDO: A mensagem inicial agora vem do Dashboard (prioridade do sistema)
+          const prompt = "De qual barbeiro você quer ver a agenda?\n\n" + 
+            staff.map((p, i) => `${i + 1} - ${p.name || p.nome}`).join('\n') + 
+            `\n${staff.length + 1} - Todos`;
+          estado.etapa = 'consulta_disponibilidade_barbeiro';
+          return this._send(client, msg.from, prompt);
+        }
         return this._sendQuickAvailability(client, msg.from);
       }
 
@@ -1465,9 +1540,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
 
       if (itemMenu?.node === 'promocoes') {
-        const promoHighlight = this._getMsg('promotions.highlight', itemMenu?.resposta || '🔥 Promoções indisponíveis no momento.');
-        const promoCta = this._getMsg('promotions.cta', '');
-        return this._send(client, msg.from, [promoHighlight, promoCta].filter(Boolean).join('\n\n'));
+        // Use ONLY the text configured in the dashboard field (itemMenu.resposta)
+        // No more fallbacks to promotions.highlight or hardcoded strings that might be incorrect
+        const message = itemMenu?.resposta || 'No momento não temos promoções ativas. Fique de olho! 😊';
+        return this._send(client, msg.from, this._render(message, vars));
       }
 
       if (num === '1' || action === 'iniciar_orcamento') {
