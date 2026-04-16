@@ -37,7 +37,11 @@ class ConfigLoader {
 
       // 2. Processa Categorias Mapeadas Especialmente
       if (dbConfigs.ai) {
-        merged.ai = dbConfigs.ai.config || dbConfigs.ai;
+        // 🔥 CORREÇÃO: Mescla o objeto 'config' (JSON blob) com as chaves separadas
+        // As chaves individuais do DB têm precedência sobre o que estiver dentro do JSON 'config'
+        const baseAI = typeof dbConfigs.ai.config === 'object' ? dbConfigs.ai.config : {};
+        merged.ai = { ...baseAI, ...dbConfigs.ai };
+        delete merged.ai.config; // Limpa para evitar redundância
       }
       
       if (dbConfigs.triggers) {

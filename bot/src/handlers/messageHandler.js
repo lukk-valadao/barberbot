@@ -80,7 +80,7 @@ class MessageHandler {
   _getBaseVars(estado = {}) {
     const emp = this.configs.company?.empresa || {};
     const bot = this.configs.company?.bot || {};
-    
+
     // Sugestão simples de gênero
     let genero = 'neutro';
     if (estado.nome) {
@@ -114,13 +114,13 @@ class MessageHandler {
 
     // --- BLOCO DINÂMICO DE SERVIÇOS E PREÇOS ---
     const servicosAtivos = this._getServicesList();
-    vars.lista_servicos = servicosAtivos.length > 0 
+    vars.lista_servicos = servicosAtivos.length > 0
       ? servicosAtivos.map(s => `• ${s.name || s.nome} - R$ ${s.price || s.valor || 0}`).join('\n')
       : 'Nenhum serviço disponível no momento.';
 
     // --- BLOCOS DINÂMICOS PARA O NOVO PROMPT DASHBOARD ---
     vars.EMPRESA_INFO = `Nome: ${vars.empresa}\nSegmento: ${vars.segmento}\nEmail: ${vars.email}\nSite: ${vars.site}`;
-    
+
     // 🔥 CORREÇÃO: Pega a lista real de serviços (não apenas os do menu)
     const allServices = this._getServicesList();
     vars.PRODUTOS_SERVICOS = allServices.length > 0
@@ -166,31 +166,46 @@ class MessageHandler {
 
 
       if (ativos.length === 0) {
-          const msgVazia = this._getMsg('gallery.vazia', 'No momento não temos fotos para mostrar, mas garanto que sairá daqui satisfeito! 😊✂️');
-          return this._send(client, chatId, this._render(msgVazia, vars));
+        const msgVazia = this._getMsg('gallery.vazia', 'No momento não temos fotos para mostrar, mas garanto que sairá daqui satisfeito! 😊✂️');
+        return this._send(client, chatId, this._render(msgVazia, vars));
       }
 
       await this._send(client, chatId, "Separei alguns estilos que estão em alta 🔥\nDá uma olhada:");
 
       for (const corte of ativos) {
-          // Pequena pausa para não sobrecarregar
-          await new Promise(resolve => setTimeout(resolve, 800));
-          
-          const pathImg = path.join(__dirname, '../../assets/cortes', path.basename(corte.imagem_url));
-          
-          if (await fs.pathExists(pathImg)) {
-              const media = MessageMedia.fromFilePath(pathImg);
-              const caption = `✂️ *${corte.nome}*\n${corte.descricao || ''}`;
-              await client.sendMessage(chatId, media, { caption });
-          } else {
-              console.warn(`[GALLERY] Arquivo não encontrado: ${pathImg}`);
-              // Fallback se imagem sumir: manda só o texto
-              await this._send(client, chatId, `✂️ *${corte.nome}*\n${corte.descricao || ''}`);
-          }
+        // Pequena pausa para não sobrecarregar
+        await new Promise(resolve => setTimeout(resolve, 1100));
+
+        const pathImg = path.join(__dirname, '../../assets/cortes', path.basename(corte.imagem_url));
+
+        if (await fs.pathExists(pathImg)) {
+          const media = MessageMedia.fromFilePath(pathImg);
+          const caption = `✂️ *${corte.nome}*\n${corte.descricao || ''}`;
+          await client.sendMessage(chatId, media, { caption });
+        } else {
+          console.warn(`[GALLERY] Arquivo não encontrado: ${pathImg}`);
+          // Fallback se imagem sumir: manda só o texto
+          await this._send(client, chatId, `✂️ *${corte.nome}*\n${corte.descricao || ''}`);
+        }
       }
 
       await new Promise(resolve => setTimeout(resolve, 800));
-      const msgFim = this._getMsg('gallery.pos_galeria', 'Curtiu algum? 😏\n\nMe fala qual você gostou que eu já te ajudo a agendar 👇');
+
+      const aiEnabled = this.configs.ai?.enabled;
+      let fallbackMsg = 'Curtiu algum? 😏\n\nMe fala qual você gostou que eu já te ajudo a agendar 👇';
+
+      if (!aiEnabled) {
+        fallbackMsg = 'Curtiu algum? 😏\n\nCaso queira algo diferente, você pode explicar para o profissional, ele poderá te indicar o melhor corte pra te deixar na régua. Então, vamos pro agendamento? Digita 1 aqui 👇';
+      }
+
+      const msgFim = this._getMsg('gallery.pos_galeria', fallbackMsg);
+
+      // 🧠 CONTEXTUAL STAGE: Prepara o bot para ouvir a escolha do estilo
+      const estado = this.getEstado(chatId);
+      if (estado) {
+        estado.etapa = 'aguardando_estilo_galeria';
+      }
+
       return this._send(client, chatId, this._render(msgFim, vars));
 
     } catch (err) {
@@ -291,7 +306,7 @@ class MessageHandler {
       }
       return this.getEstado(userId);
     }
-    
+
     this.estados[userId] = {
       ...this.getEstado(userId),
       ...session,
@@ -395,13 +410,18 @@ class MessageHandler {
   }
 
   async _sendQuickAvailability(client, chatId, professionalId = null) {
-    const quickSlots = await this.availabilityService.getQuickAvailableSlots({ limit: 5, professionalId });
+    const quickSlots = await this.availabilityService.getQuickAvailableSlots({ limit: 17, professionalId });
     if (quickSlots.length === 0) {
       return this._send(client, chatId, 'No momento não encontrei horários disponíveis. Tente novamente em instantes ou fale com um atendente.');
     }
 
     const lines = quickSlots.map(slot => `• ${slot.labelDate} às ${slot.time}${slot.professionalName ? ` com ${slot.professionalName}` : ''}`);
-    return this._send(client, chatId, `🕒 *Próximos horários disponíveis*\n\n${lines.join('\n')}\n\nSe quiser, digite *1* para agendar.`);
+    const msg = `🕒 *Próximos horários disponíveis*\n\n` +
+      `${lines.join('\n')}\n\n` +
+      `💡 *Estes são apenas os próximos horários.*\n` +
+      `Para ver a agenda completa de qualquer dia, digite *1* para agendar! 📅`;
+
+    return this._send(client, chatId, msg);
   }
 
   _clearBookingState(estado) {
@@ -479,7 +499,7 @@ class MessageHandler {
       this._clearBookingState(estado);
       estado.fluxo_atual = null;
       // Não damos return aqui para deixar o _processInternal processar a mensagem como uma intenção global
-      return; 
+      return;
     }
 
     if (!booking.serviceId) {
@@ -670,7 +690,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     if (!aiConfig?.enabled) return null;
 
     let { businessPrompt, contextBlock } = this._buildFullPrompt(vars);
-    
+
     if (extraContext) {
       contextBlock += `\n\n[INSTRUÇÃO PRIORITÁRIA DE CONTEXTO PARA ESTA MENSAGEM]:\n${extraContext}`;
     }
@@ -704,11 +724,11 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
   _responderConversacional(texto, estado) {
     if (estado.etapa === 'inicio' || estado.etapa === 'coletar_nome') return null;
-    
+
     const t = this._normalizar(texto);
     const vars = this._getBaseVars(estado);
     const dict = this._getConversationalDict();
-    
+
     // Regex rigorosa: só dispara se encontrar a palavra inteira (\b)
     const intentMeta = dict.meta.some(p => {
       const regex = new RegExp(`\\b${this._normalizar(p)}\\b`, 'i');
@@ -722,11 +742,11 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const numPalavrasOriginais = t.split(/\s+/).length;
 
     if (estado.fluxo_atual || estado.aguardando_validacao || emEstagioContextual) {
-       // Só permitimos interceptar se for identidade (quem é você?), despedida ou saudação curta
-       const isSaudacaoCurta = numPalavrasOriginais <= 2 && dict.saudacoes.some(p => new RegExp(`\\b${this._normalizar(p)}\\b`, 'i').test(t));
-       const isDespedida = this._matchDespedida(texto);
-       
-       if (!intentMeta && !isSaudacaoCurta && !isDespedida) return null;
+      // Só permitimos interceptar se for identidade (quem é você?), despedida ou saudação curta
+      const isSaudacaoCurta = numPalavrasOriginais <= 2 && dict.saudacoes.some(p => new RegExp(`\\b${this._normalizar(p)}\\b`, 'i').test(t));
+      const isDespedida = this._matchDespedida(texto);
+
+      if (!intentMeta && !isSaudacaoCurta && !isDespedida) return null;
     }
     const nome = vars.nome;
     const numPalavras = t.split(/\s+/).length;
@@ -795,26 +815,26 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         this.metricas[chave].push(valor);
       }
     }
-    
+
     // Atualiza o DB assincronamente (fogo e esquecimento)
     const partialMetric = { [chave]: valor };
-    db.updateMetrics(partialMetric).catch(() => {});
+    db.updateMetrics(partialMetric).catch(() => { });
   }
 
   // Método removido: as métricas agora são atualizadas em tempo real via db.updateMetrics no atualizarMetrica
   async salvarMetricas() {
-      // Opcional: mantido vazio para compatibilidade com chamadas antigas
+    // Opcional: mantido vazio para compatibilidade com chamadas antigas
   }
 
   async salvarLead(dados) {
     // Agora o DatabaseService cuida da identificação única via telefone
     await db.saveLead(dados);
-    
+
     // Notifica o Dashboard (Som de PING)
-    this._notifyDashboard('NEW_LEAD', { 
-        nome: dados.nome, 
-        telefone: dados.telefone,
-        tipo_fluxo: dados.tipo_fluxo
+    this._notifyDashboard('NEW_LEAD', {
+      nome: dados.nome,
+      telefone: dados.telefone,
+      tipo_fluxo: dados.tipo_fluxo
     });
   }
 
@@ -843,33 +863,33 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
   // 🔥 CORREÇÃO: Lógica de Fluxo Inteligente (Evita Off-by-one e Perda de Dados)
   async processarFluxo(client, msg, estado, texto, tipoFluxo, isStartup = false) {
-    const flowConfig = tipoFluxo === 'orcamento' ? this.configs.flows?.budget : 
-                       tipoFluxo === 'especialista' ? this.configs.flows?.specialist :
-                       tipoFluxo === 'ativacao' ? this.configs.flows?.activation :
-                       this.configs.flows?.hiring?.[estado.servico_selecionado];
+    const flowConfig = tipoFluxo === 'orcamento' ? this.configs.flows?.budget :
+      tipoFluxo === 'especialista' ? this.configs.flows?.specialist :
+        tipoFluxo === 'ativacao' ? this.configs.flows?.activation :
+          this.configs.flows?.hiring?.[estado.servico_selecionado];
     if (!flowConfig?.passos) return;
     const vars = this._getBaseVars(estado);
 
     // 0. SE FOR STARTUP (Início do fluxo via Menu ou Intenção)
     if (isStartup) {
-       estado.passo_atual = 0;
-       estado.aguardando_validacao = null;
-       
-       // 🔥 LIMPEZA: Remove dados de demanda de orçamentos anteriores para evitar "sujeira"
-       const contato = { telefone: estado.contexto.telefone, email: estado.contexto.email };
-       estado.contexto = contato; // Reinicia contexto preservando apenas contato
-       
-       const passo = flowConfig.passos[0];
-       return this._send(client, msg.from, this._render(passo.pergunta, vars));
+      estado.passo_atual = 0;
+      estado.aguardando_validacao = null;
+
+      // 🔥 LIMPEZA: Remove dados de demanda de orçamentos anteriores para evitar "sujeira"
+      const contato = { telefone: estado.contexto.telefone, email: estado.contexto.email };
+      estado.contexto = contato; // Reinicia contexto preservando apenas contato
+
+      const passo = flowConfig.passos[0];
+      return this._send(client, msg.from, this._render(passo.pergunta, vars));
     }
 
     // 1. SMART PRE-FILL (Confirmação inicial de dados conhecidos)
     if (estado.passo_atual === 0 && !estado.aguardando_validacao && !estado.contato_confirmado && (estado.contexto.telefone || estado.contexto.email)) {
       // 🔥 CAPTURA IMEDIATA: Salva a resposta do passo 0 antes da confirmação
       const passoAtual = flowConfig.passos[0];
-      estado.contexto[passoAtual.key] = texto; 
+      estado.contexto[passoAtual.key] = texto;
       estado.passo_atual = 1;
-      
+
       const dados = [];
       if (estado.contexto.telefone) dados.push(`📱 ${this._formatarTelefone(estado.contexto.telefone)}`);
       if (estado.contexto.email) dados.push(`📧 ${estado.contexto.email}`);
@@ -889,7 +909,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (confSim) {
         estado.contato_confirmado = true;
         estado.aguardando_validacao = null;
-        
+
         // 🔥 CONTINUIDADE: Se já capturamos o passo 0, pede o próximo passo ou finaliza
         if (estado.passo_atual >= flowConfig.passos.length) {
           return this.finalizarFluxo(client, msg, estado, tipoFluxo);
@@ -957,22 +977,22 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
     // 🔥 PASSOS NORMAIS DO FLUXO (SALVA RESPOSTA E PEDE PRÓXIMA)
     if (estado.passo_atual < flowConfig.passos.length) {
-       const passoAtual = flowConfig.passos[estado.passo_atual];
-       estado.contexto[passoAtual.key] = texto; // Salva a resposta do passo atual
-       estado.passo_atual++;
-       this.atualizarMetrica('respostas_corretas');
+      const passoAtual = flowConfig.passos[estado.passo_atual];
+      estado.contexto[passoAtual.key] = texto; // Salva a resposta do passo atual
+      estado.passo_atual++;
+      this.atualizarMetrica('respostas_corretas');
 
-       // 🧠 IA BRIDGE (Otimização para Conversão)
-       // Se for o fluxo de orçamento e o cliente acabou de falar a dor (passo 1 concluído)
-       if (tipoFluxo === 'orcamento' && estado.passo_atual === 1) {
-          const proximoPasso = flowConfig.passos[estado.passo_atual];
-          const aiContext = `O cliente descreveu o que incomoda ele no WhatsApp: "${texto}". 
+      // 🧠 IA BRIDGE (Otimização para Conversão)
+      // Se for o fluxo de orçamento e o cliente acabou de falar a dor (passo 1 concluído)
+      if (tipoFluxo === 'orcamento' && estado.passo_atual === 1) {
+        const proximoPasso = flowConfig.passos[estado.passo_atual];
+        const aiContext = `O cliente descreveu o que incomoda ele no WhatsApp: "${texto}". 
           Responda de forma extremamente empática, curta e humana. 
           Valide o problema dele e, sem quebras, emende com a pergunta: "${proximoPasso.pergunta}".`;
-          
-          const aiResp = await this._tryAI(texto, estado, vars, aiContext);
-          if (aiResp) return this._send(client, msg.from, aiResp);
-       }
+
+        const aiResp = await this._tryAI(texto, estado, vars, aiContext);
+        if (aiResp) return this._send(client, msg.from, aiResp);
+      }
     }
 
     // Verifica se completou os passos após o incremento
@@ -981,7 +1001,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (estado.contato_confirmado && estado.contexto.telefone && estado.contexto.email) {
         return this.finalizarFluxo(client, msg, estado, tipoFluxo);
       }
-      
+
       estado.aguardando_validacao = 'telefone';
       const txt = estado.contexto.telefone ? `Quase lá! 🚀\n\nJá tenho seu telefone: *${this._formatarTelefone(estado.contexto.telefone)}*\nEstá correto? (S/N)\nOu digite um novo.` : flowConfig.validacao_contato?.telefone?.pergunta || 'Me envie seu WhatsApp com DDD:';
       return this._send(client, msg.from, txt);
@@ -993,7 +1013,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
   async finalizarFluxo(client, msg, estado, tipoFluxo) {
     const protocolo = this._gerarProtocolo();
-    
+
     // Mapeador de chaves técnicas para labels amigáveis no Dashboard
     const labelMap = {
       'tipo_servico': 'Serviço Solicitado',
@@ -1024,7 +1044,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
     // 🔥 Preserva contato ao finalizar fluxo (para próximo orçamento)
     // 🔥 Preserva contato ao finalizar fluxo e mantém confirmado para fluxos sequenciais
-    estado.fluxo_atual = null; estado.etapa = `pos_${tipoFluxo}`; estado.aguardando_validacao = null; estado.passo_atual = 0; estado.servico_selecionado = null; estado.protocolo_atual = protocolo; 
+    estado.fluxo_atual = null; estado.etapa = `pos_${tipoFluxo}`; estado.aguardando_validacao = null; estado.passo_atual = 0; estado.servico_selecionado = null; estado.protocolo_atual = protocolo;
     estado.contato_confirmado = (estado.contexto.telefone && estado.contexto.email) ? true : false;
 
     // 🚀 LÓGICA ESPECIAL: ATIVAÇÃO DE LICENÇA
@@ -1032,7 +1052,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       const hwid = estado.contexto.hwid;
       const chave = estado.contexto.chave_ativacao;
       const vouchersPath = '/app/keygen/vouchers.json';
-      
+
       try {
         const vouchers = await fs.readJson(vouchersPath);
         const voucher = vouchers[chave];
@@ -1041,7 +1061,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           const dias = voucher.dias || 365;
           const clientName = estado.nome || 'cliente';
           const generatorPath = '/app/keygen/generate.js';
-          
+
           return new Promise((resolve) => {
             exec(`node ${generatorPath} ${hwid} ${dias} ${clientName}`, async (error, stdout, stderr) => {
               if (error) {
@@ -1072,7 +1092,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
                 const msgFalta = this._getMsg('system.licenca_erro_arquivo', '⚠️ A licença foi gerada mas o arquivo não foi localizado. Por favor, contate o suporte.');
                 await this._send(client, msg.from, this._render(msgFalta, vars));
               }
-              
+
               estado.fluxo_atual = null; estado.etapa = 'menu';
               resolve();
             });
@@ -1115,15 +1135,15 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
   // FEEDBACK LOOP — centraliza o registro de mensagens não compreendidas
   _logFallback(msg, estado) {
     db.saveFallbackLog({
-      phone_id:    estado.id || msg.from,
-      nome:        estado.nome || null,
-      message:     msg.body,
+      phone_id: estado.id || msg.from,
+      nome: estado.nome || null,
+      message: msg.body,
       intent_guess: this._guessIntent(msg.body),
-      nivel:       estado.contador_fallback || 1,
+      nivel: estado.contador_fallback || 1,
       context: {
-        etapa:             estado.etapa,
-        fluxo_atual:       estado.fluxo_atual || null,
-        ultima_intencao:   estado.ultima_intencao || null,
+        etapa: estado.etapa,
+        fluxo_atual: estado.fluxo_atual || null,
+        ultima_intencao: estado.ultima_intencao || null,
         historico_resumido: (estado.historico || []).slice(-3)
       }
     }); // fire-and-forget
@@ -1247,7 +1267,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     if (!emOnboarding) {
       const kwHuman = ['falar com alguém', 'falar com alguem', 'atendente', 'humano', 'reclamação', 'reclamar', 'não quero mais', 'nao quero mais'];
       const kwDuvidas = ['preço', 'preços', 'precificação', 'orçamento', 'custa', 'custam', 'custará', 'custos', 'encomendar', 'comprar', 'compras', 'precificar', 'quanto fica', 'onde fica', 'parcelar', 'parcelam', 'parcelamento', 'prazo'];
-      
+
       const isHumanReq = kwHuman.some(k => textoLower.includes(k));
       const isDuvida = kwDuvidas.some(k => textoLower.includes(k));
       const isNumeroSimples = /^\d+$/.test(texto.trim());
@@ -1256,7 +1276,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         let instrucaoExtra = '';
         if (isHumanReq) {
           instrucaoExtra = 'O cliente expressou insatisfação, desejo de falar com humano ou registrar uma queixa. Acalme o cliente de forma muito empática e instrua-o a simplesmente DIGITALIZAR "6" (Opção 6 do Menu), informando que todas as solicitações ou reclamações devem ser feitas nessa opção para gerar um ticket que o especialista humano da empresa atenderá de forma ágil.';
-          
+
           // Notifica o Dashboard (Som de SINO - Alerta Humano)
           this._notifyDashboard('HUMAN_REQUEST', {
             nome: estado.nome,
@@ -1266,7 +1286,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         } else if (isDuvida) {
           instrucaoExtra = 'O cliente tem dúvidas sobre preços, orçamento ou prazos. NÃO FAÇA PREVISÕES NEM INVENTE FORMULÁRIOS. Explique educadamente que estes detalhes específicos são repassados de forma personalizada. Instrua-o a digitar "1" para orçamento ou "6" para suporte humano conforme o menu oficial.';
         }
-    
+
         // Inteligência Pós-Contato (Opção 5)
         if (estado.ultima_acao === 'mostrou_contato') {
           instrucaoExtra = "O usuário acabou de ver nossos canais de contato/endereço. Agora ele enviou uma mensagem que não foi compreendida. Verifique se ele está se despedindo, agradecendo ou se tem uma dúvida final. Se ele parecer satisfeito, despeça-se de forma cordial e suave. Se ele tiver outra dúvida, ajude-o ou encaminhe-o ao menu.";
@@ -1284,17 +1304,17 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     // 2. INÍCIO
     if (estado.etapa === 'inicio') {
       estado.etapa = 'coletar_nome';
-      const template = Array.isArray(this.configs.messages?.greetings?.boas_vindas) 
-        ? this.configs.messages.greetings.boas_vindas[Math.floor(Math.random() * this.configs.messages.greetings.boas_vindas.length)] 
+      const template = Array.isArray(this.configs.messages?.greetings?.boas_vindas)
+        ? this.configs.messages.greetings.boas_vindas[Math.floor(Math.random() * this.configs.messages.greetings.boas_vindas.length)]
         : this.configs.messages?.greetings?.boas_vindas;
-      
+
       return this._send(client, msg.from, this._render(template, vars));
     }
 
     // 3. COLETAR NOME
     if (estado.etapa === 'coletar_nome') {
       let nomeEncontrado = texto.trim();
-      
+
       const prefixes = [
         /eu sou\s+(o\s+|a\s+)?/i,
         /meu nome [é|e]\s+/i,
@@ -1328,26 +1348,26 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     // 🎯 Captura intenção global, mas damos prioridade aos fluxos ativos
     const intencao = this.encontrarIntencao(texto);
     if (intencao) {
-      this.metricas.total_mensagens++; 
+      this.metricas.total_mensagens++;
     }
 
     // 4. PÓS-FLUXO (Transição rápida após agendamento/orçamento)
     if (estado.etapa?.startsWith('pos_')) {
       if (intencao || /^[1-6]$/.test(num) || textoLower.includes('protocolo')) {
-          estado.etapa = 'menu';
-          if (/^[1-6]$/.test(num)) return this._enviarMenu(client, msg.from, estado);
-          if (textoLower.includes('protocolo') && estado.protocolo_atual) {
-             const msgProt = this._getMsg('flow_control.protocolo', `📋 *Seu protocolo:* {protocolo}\nGuarde este número!`);
-             return this._send(client, msg.from, this._render(msgProt, { ...vars, protocolo: estado.protocolo_atual }));
-          }
-          // Deixa cair nas intenções globais se houver (Item 8)
+        estado.etapa = 'menu';
+        if (/^[1-6]$/.test(num)) return this._enviarMenu(client, msg.from, estado);
+        if (textoLower.includes('protocolo') && estado.protocolo_atual) {
+          const msgProt = this._getMsg('flow_control.protocolo', `📋 *Seu protocolo:* {protocolo}\nGuarde este número!`);
+          return this._send(client, msg.from, this._render(msgProt, { ...vars, protocolo: estado.protocolo_atual }));
+        }
+        // Deixa cair nas intenções globais se houver (Item 8)
       } else {
-          const aiRespPos = await this._tryAI(texto, estado, vars);
-          if (aiRespPos) return this._send(client, msg.from, aiRespPos);
+        const aiRespPos = await this._tryAI(texto, estado, vars);
+        if (aiRespPos) return this._send(client, msg.from, aiRespPos);
 
-          const msgPos = this._getMsg('greetings.pos_fluxo', '😊 Estou à disposição! Digite "menu" para ver as opções.');
-          estado.etapa = 'menu'; 
-          return this._send(client, msg.from, this._render(msgPos, vars));
+        const msgPos = this._getMsg('greetings.pos_fluxo', '😊 Estou à disposição! Digite "menu" para ver as opções.');
+        estado.etapa = 'menu';
+        return this._send(client, msg.from, this._render(msgPos, vars));
       }
     }
 
@@ -1380,6 +1400,27 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (['menu', 'voltar'].includes(textoLower)) { estado.etapa = 'menu'; return this._enviarMenu(client, msg.from, estado); }
     }
 
+    // 🆕 CAPTURA DE ESTILO PÓS-GALERIA
+    if (estado.etapa === 'aguardando_estilo_galeria' && !num && !['menu', 'voltar', 'cancelar'].includes(textoLower)) {
+      // Coleta o gosto do cliente para uso futuro
+      if (!estado.contexto) estado.contexto = {};
+      estado.contexto.estilo_escolhido = texto;
+
+      // Reseta etapa para não travar
+      estado.etapa = 'menu';
+
+      this._notifyDashboard('STYLE_INTEREST', {
+        nome: estado.nome,
+        telefone: msg.from,
+        estilo: texto
+      });
+
+      const confirmMsg = `Boa escolha! 🔥 Vamos agendar seu horário para garantir esse novo visual?`;
+      await this._send(client, msg.from, confirmMsg);
+
+      return this._startBookingFlow(client, msg.from, estado);
+    }
+
     // 🆕 CONSULTA DISPONIBILIDADE ESPECÍFICA
     if (estado.etapa === 'consulta_disponibilidade_barbeiro') {
       const prof = this._getProfessionalByInput(texto);
@@ -1387,9 +1428,9 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.etapa = 'menu';
         return this._sendQuickAvailability(client, msg.from, prof.id);
       }
-      if (['menu', 'voltar', 'cancelar'].includes(textoLower)) { 
-        estado.etapa = 'menu'; 
-        return this._enviarMenu(client, msg.from, estado); 
+      if (['menu', 'voltar', 'cancelar'].includes(textoLower)) {
+        estado.etapa = 'menu';
+        return this._enviarMenu(client, msg.from, estado);
       }
       return this._send(client, msg.from, "Não entendi sua escolha. Por favor, digite o número do barbeiro ou 'cancelar'.");
     }
@@ -1407,7 +1448,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.etapa = 'menu';
         return this._enviarMenu(client, msg.from, estado);
       }
-      
+
       if (intencao.acao === 'iniciar_agendamento') {
         return this._startBookingFlow(client, msg.from, estado);
       }
@@ -1440,8 +1481,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           if (!intencao.respostas || intencao.respostas.length === 0) {
             await this._send(client, msg.from, "Beleza! Vou te mostrar os próximos horários livres.");
           }
-          const prompt = "De qual barbeiro você quer ver a agenda?\n\n" + 
-            staff.map((p, i) => `${i + 1} - ${p.name || p.nome}`).join('\n') + 
+          const prompt = "De qual barbeiro você quer ver a agenda?\n\n" +
+            staff.map((p, i) => `${i + 1} - ${p.name || p.nome}`).join('\n') +
             `\n${staff.length + 1} - Todos`;
           estado.etapa = 'consulta_disponibilidade_barbeiro';
           return this._send(client, msg.from, prompt);
@@ -1455,7 +1496,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         if (isOnline) {
           this._notifyDashboard('HUMAN_REQUEST', { nome: estado.nome, telefone: msg.from, motivo: 'Intenção NLP' });
         }
-        const handoffMsg = isOnline 
+        const handoffMsg = isOnline
           ? (atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊')
           : (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕');
         return this._send(client, msg.from, this._render(handoffMsg, vars));
@@ -1490,7 +1531,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       // EXCETO se for o início de um agendamento (num 1), para evitar mensagens duplicadas com a lógica do sistema.
       if (itemMenu?.resposta && num !== '1' && action !== 'iniciar_agendamento' && num !== '6') {
         await this._send(client, msg.from, this._render(itemMenu.resposta, vars));
-        
+
         // Se a opção for puramente informativa (sem ação de fluxo ou sistemas complexos), encerramos aqui.
         if (infoOnlyActions.includes(action) && !['horarios', 'humano', 'promocoes'].includes(itemMenu?.node)) {
           return;
@@ -1506,8 +1547,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         const staff = this._getStaffList();
         if (staff.length > 0) {
           // REMOVIDO: A mensagem inicial agora vem do Dashboard (prioridade do sistema)
-          const prompt = "De qual barbeiro você quer ver a agenda?\n\n" + 
-            staff.map((p, i) => `${i + 1} - ${p.name || p.nome}`).join('\n') + 
+          const prompt = "De qual barbeiro você quer ver a agenda?\n\n" +
+            staff.map((p, i) => `${i + 1} - ${p.name || p.nome}`).join('\n') +
             `\n${staff.length + 1} - Todos`;
           estado.etapa = 'consulta_disponibilidade_barbeiro';
           return this._send(client, msg.from, prompt);
@@ -1518,8 +1559,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (action === 'transferir_humano' || itemMenu?.node === 'humano') {
         const atendimento = this.configs.company?.atendimento || { online: true };
         const isOnline = atendimento.online !== false;
-        
-        let handoffMsg = isOnline 
+
+        let handoffMsg = isOnline
           ? (atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊')
           : (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕');
 
@@ -1530,7 +1571,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
             motivo: 'Menu Barbearia'
           });
         }
-        
+
         return this._send(client, msg.from, this._render(handoffMsg, vars));
       }
 
@@ -1552,13 +1593,13 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.passo_atual = 0;
         estado.aguardando_validacao = null;
         estado.contexto = { telefone: estado.contexto.telefone, email: estado.contexto.email };
-        
+
         // Se já enviou a 'resposta' do menu no bloco acima, ela já contém a pergunta 1.
         if (itemMenu?.resposta) return;
-        
+
         return this.processarFluxo(client, msg, estado, '', 'orcamento', true);
       }
-      
+
       if (num === '4' || itemMenu?.acao === 'iniciar_ativacao') {
         estado.fluxo_atual = 'ativacao';
         estado.passo_atual = 0;
@@ -1566,14 +1607,14 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.contexto = { telefone: estado.contexto.telefone, email: estado.contexto.email };
 
         if (itemMenu?.resposta) return;
-        
+
         return this.processarFluxo(client, msg, estado, '', 'ativacao', true);
       }
 
       if (num === '6' || action === 'solicitar_humanos') {
         const atendimento = this.configs.company?.atendimento || { online: true };
         const isOnline = atendimento.online !== false;
-        
+
         if (isOnline) {
           this._notifyDashboard('HUMAN_REQUEST', {
             nome: estado.nome,
@@ -1631,18 +1672,18 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const emp = this.configs.company?.empresa || {};
     const telRaw = emp.telefone || emp.telefone_atendimento || '';
     const tel = telRaw ? this._formatarTelefone(telRaw.replace('55', '')) : '-';
-    
+
     let msg = `📱 *Nossos Canais*\n\n`;
     msg += `🌐 Site: ${emp.site || '-'}\n`;
     msg += `💬 WhatsApp: ${tel}\n`;
     msg += `📧 Email: ${emp.email || '-'}\n`;
     msg += `📸 Instagram: ${emp.instagram || '-'}\n`;
     msg += `💼 LinkedIn: ${emp.linkedin || '-'}\n\n`;
-    
+
     msg += `🕒 *Horário de Funcionamento*\n${emp.horario_funcionamento || '-'}\n\n`;
     msg += `📍 *Endereço*\n${emp.endereco_completo || emp.endereco || '-'}\n\n`;
     msg += `💳 *Pagamento*\n${(emp.formas_pagamento || []).join(', ') || 'A combinar'}`;
-    
+
     return this._send(client, chatId, msg);
   }
 }
