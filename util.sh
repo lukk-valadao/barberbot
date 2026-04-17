@@ -47,6 +47,7 @@ show_menu() {
     ║ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ ║
     ╚══════════════════════════════════════════════════════════════╝
 EOF
+
     echo -e "${RESET}"
     echo "1. 🚀 Iniciar Sistema (Docker Build)"
     echo "2. 🛑 Desligar Sistema (Safe Down)"

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, memo, useMemo } from 'react';
-import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload } from 'lucide-react';
+import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck } from 'lucide-react';
 
 import { API_URL, fetchWithAuth } from '../api';
 
@@ -327,6 +327,148 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
   );
 });
 
+const UserModal = memo(({ show, onClose, onSave, editingItem, form, setForm, professionals }) => {
+  if (!show || !form) return null;
+
+  return (
+    <Modal
+      title={editingItem ? "Editar Usuário" : "Novo Usuário"}
+      show={show}
+      onClose={onClose}
+      onSave={() => onSave(form)}
+    >
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nome</label>
+            <input
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="Nome do usuário"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">E-mail (Opcional)</label>
+            <input
+              type="email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="email@empresa.com"
+            />
+          </div>
+          {!editingItem && (
+            <div className="space-y-2">
+              <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Senha Inicial</label>
+              <input
+                type="password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+                placeholder="********"
+              />
+            </div>
+          )}
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nível de Acesso</label>
+            <select
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
+            >
+              <option value="superadmin">Superadmin (Dono)</option>
+              <option value="manager">Admin (Gerente)</option>
+              <option value="professional">Profissional</option>
+            </select>
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Vincular Profissional</label>
+            <select
+              value={form.professional_id || ''}
+              onChange={(e) => setForm({ ...form, professional_id: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
+            >
+              <option value="">Nenhum</option>
+              {professionals.map(p => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Cargo / Função (Obrigatório)</label>
+            <input
+              type="text"
+              value={form.cargo || ''}
+              onChange={(e) => setForm({ ...form, cargo: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="ex: Barbeiro, Gerente, Manicure..."
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status</label>
+            <div className="flex items-center gap-4 pt-2">
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, active: !form.active })}
+                className={`flex items-center gap-2 px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+              >
+                {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+                {form.active ? 'Acesso Ativo' : 'Acesso Bloqueado'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+});
+
+const PasswordModal = memo(({ show, onClose, onSave, editingItem, form, setForm }) => {
+  if (!show || !form) return null;
+
+  return (
+    <Modal
+      title={`Alterar Senha: ${editingItem?.name}`}
+      show={show}
+      onClose={onClose}
+      onSave={() => onSave()}
+    >
+      <div className="space-y-6">
+        <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl flex gap-3">
+          <AlertCircle className="w-5 h-5 text-amber-500 shrink-0" />
+          <p className="text-[10px] text-amber-200/70 font-medium leading-relaxed uppercase tracking-wider">
+            A nova senha deve ter pelo menos 6 caracteres. O usuário será desconectado se houver uma sessão ativa.
+          </p>
+        </div>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nova Senha</label>
+            <input
+              type="password"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="********"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Confirmar Nova Senha</label>
+            <input
+              type="password"
+              value={form.confirmPassword}
+              onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="********"
+            />
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+});
+
 const WorkingHoursEditor = memo(({ value, onChange }) => {
   const days = [
     { id: 'seg', label: 'Segunda' }, { id: 'ter', label: 'Terça' }, { id: 'qua', label: 'Quarta' },
@@ -462,15 +604,20 @@ export default function Settings() {
   // GESTÃO (NOVO)
   const [professionals, setProfessionals] = useState([]);
   const [dbServices, setDbServices] = useState([]);
+  const [users, setUsers] = useState([]);
   const [gestaoSubTab, setGestaoSubTab] = useState('equipe');
   const [isGestaoLoading, setIsGestaoLoading] = useState(false);
 
   // MODAIS E FORMULÁRIOS (NOVO - ESTADO NO PAI PARA ESTABILIDADE)
   const [showProfModal, setShowProfModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
+  const [showUserModal, setShowUserModal] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [profForm, setProfForm] = useState(null);
   const [serviceForm, setServiceForm] = useState(null);
+  const [userForm, setUserForm] = useState(null);
+  const [passwordForm, setPasswordForm] = useState({ password: '', confirmPassword: '' });
 
   const [savingStatus, setSavingStatus] = useState({}); // { 'category': 'saving' | 'saved' | 'error' }
   const [openAccordion, setOpenAccordion] = useState(null);
@@ -601,10 +748,17 @@ export default function Settings() {
     } catch (e) { console.error('Erro ao buscar serviços:', e); }
   }, []);
 
+  const fetchUsers = useCallback(async () => {
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/users`);
+      if (res.ok) setUsers(await res.json());
+    } catch (e) { console.error('Erro ao buscar usuários:', e); }
+  }, []);
+
   useEffect(() => {
     if (activeTab === 'gestao') {
       setIsGestaoLoading(true);
-      Promise.all([fetchProfessionals(), fetchServices()]).finally(() => setIsGestaoLoading(false));
+      Promise.all([fetchProfessionals(), fetchServices(), fetchUsers()]).finally(() => setIsGestaoLoading(false));
     }
   }, [activeTab]);
 
@@ -780,19 +934,104 @@ export default function Settings() {
   }, [serviceForm, editingItem, fetchServices]);
 
   const handleDeleteItem = useCallback(async (type, id) => {
-    if (!window.confirm(`Tem certeza que deseja excluir este ${type === 'prof' ? 'barbeiro' : 'serviço'}? Esta ação é irreversível.`)) return;
+    if (!window.confirm(`Tem certeza que deseja excluir este ${type === 'prof' ? 'barbeiro' : type === 'service' ? 'serviço' : 'usuário'}? Esta ação é irreversível.`)) return;
 
     setIsGestaoLoading(true);
     try {
-      const url = `${API_URL}/api/${type === 'prof' ? 'professionals' : 'services'}/${id}`;
+      const url = `${API_URL}/api/${type === 'prof' ? 'professionals' : type === 'service' ? 'services' : 'users'}/${id}`;
       const res = await fetchWithAuth(url, { method: 'DELETE' });
       if (res.ok) {
-        type === 'prof' ? fetchProfessionals() : fetchServices();
+        if (type === 'prof') fetchProfessionals();
+        else if (type === 'service') fetchServices();
+        else fetchUsers();
         setSystemMessage({ type: 'success', text: 'Excluído com sucesso!' });
+      } else {
+        const data = await res.json();
+        setSystemMessage({ type: 'error', text: data.error || 'Erro ao excluir item.' });
       }
-    } catch (e) { console.error(e); }
+    } catch (e) { 
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão com o servidor.' });
+    }
     setIsGestaoLoading(false);
-  }, [fetchProfessionals, fetchServices]);
+  }, [fetchProfessionals, fetchServices, fetchUsers]);
+
+  // USUÁRIOS CRUD
+  const handleOpenUserModal = useCallback((user = null) => {
+    setEditingItem(user);
+    setUserForm(user ? { ...user } : {
+      name: '', email: '', password: '', role: 'manager', active: true, professional_id: '', cargo: ''
+    });
+    setShowUserModal(true);
+  }, []);
+
+  const handleSaveUser = useCallback(async () => {
+    if (!userForm) return;
+    
+    // Validação de campos obrigatórios
+    if (!userForm.name || !userForm.role || !userForm.cargo || (!editingItem && !userForm.password)) {
+      setSystemMessage({ type: 'error', text: 'Nome, Senha, Nível e Cargo são obrigatórios.' });
+      return;
+    }
+
+    setIsGestaoLoading(true);
+    try {
+      const isEdit = !!editingItem;
+      const url = isEdit ? `${API_URL}/api/users/${editingItem.id}` : `${API_URL}/api/users`;
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await fetchWithAuth(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(userForm)
+      });
+
+      if (res.ok) {
+        setShowUserModal(false);
+        fetchUsers();
+        setSystemMessage({ type: 'success', text: isEdit ? 'Usuário atualizado!' : 'Usuário criado!' });
+      } else {
+        const err = await res.json();
+        setSystemMessage({ type: 'error', text: err.error || 'Falha ao salvar' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão' });
+    }
+    setIsGestaoLoading(false);
+  }, [userForm, editingItem, fetchUsers]);
+
+  const handleOpenPasswordModal = useCallback((item) => {
+    setEditingItem(item);
+    setPasswordForm({ password: '', confirmPassword: '' });
+    setShowPasswordModal(true);
+  }, []);
+
+  const handleSavePassword = useCallback(async () => {
+    if (!passwordForm.password || passwordForm.password !== passwordForm.confirmPassword) {
+      return setSystemMessage({ type: 'error', text: 'As senhas não coincidem.' });
+    }
+    setIsGestaoLoading(true);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/users/${editingItem.id}/password`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordForm.password })
+      });
+
+      if (res.ok) {
+        setShowPasswordModal(false);
+        setSystemMessage({ type: 'success', text: 'Senha alterada com sucesso!' });
+      } else {
+        const err = await res.json();
+        setSystemMessage({ type: 'error', text: err.error || 'Falha ao alterar senha' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão' });
+    }
+    setIsGestaoLoading(false);
+  }, [passwordForm, editingItem]);
 
   const updateDraft = useCallback((category, keyPath, value) => {
     updateDraftHelper(setDraftSettings, category, keyPath, value);
@@ -1607,12 +1846,11 @@ export default function Settings() {
                 <p className="text-textMuted text-sm mt-1">Gerencie sua equipe, catálogo de serviços e base de clientes.</p>
               </div>
 
-              <div className="flex gap-2 p-1 bg-white/5 rounded-2xl border border-white/5">
                 <button onClick={() => setGestaoSubTab('equipe')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'equipe' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Equipe</button>
                 <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Catálogo</button>
                 <button onClick={() => setGestaoSubTab('clientes')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'clientes' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Clientes</button>
                 <button onClick={() => setGestaoSubTab('agenda')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'agenda' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Agenda</button>
-              </div>
+                <button onClick={() => setGestaoSubTab('usuarios')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'usuarios' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Usuários</button>
             </header>
 
             {isGestaoLoading ? (
@@ -1654,15 +1892,25 @@ export default function Settings() {
                           </div>
                         </div>
 
-                        <button onClick={() => handleOpenProfModal(p)} className="w-full mt-6 py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
+                        <div className="grid grid-cols-2 gap-2 mt-6">
+                           <button onClick={() => handleOpenProfModal(p)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
+                           <button onClick={() => {
+                             // Tenta encontrar o usuário vinculado a este profissional
+                             const user = users.find(u => u.professional_id === p.id);
+                             if (user) handleOpenPasswordModal(user);
+                             else alert('Este profissional não possui um usuário de acesso vinculado.');
+                           }} className="py-3 bg-white/5 hover:bg-amber-500/20 text-textMuted hover:text-amber-400 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-2">
+                             <Lock className="w-3 h-3" /> Senha
+                           </button>
+                        </div>
                       </div>
                     ))}
 
-                    <button onClick={() => handleOpenProfModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
+                    <button onClick={() => handleOpenUserModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
                       <div className="w-12 h-12 bg-white/5 group-hover:bg-primary/20 rounded-full flex items-center justify-center transition-all">
                         <PlusCircle className="w-6 h-6 text-textMuted group-hover:text-primary" />
                       </div>
-                      <p className="text-[10px] font-black text-textMuted uppercase tracking-widest">Adicionar Barbeiro</p>
+                      <p className="text-[10px] font-black text-textMuted uppercase tracking-widest">Novo Usuário / Membro</p>
                     </button>
                   </div>
                 )}
@@ -1764,6 +2012,70 @@ export default function Settings() {
                       <div className="max-w-xs">
                         <p className="text-sm font-bold text-textMuted uppercase tracking-widest">Painel Calendário em Construção</p>
                         <p className="text-[10px] text-textMuted mt-4 uppercase font-bold px-4 py-2 border border-white/5 rounded-full">Próxima Release: Visualização GANTT</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* MÓDULO: USUÁRIOS (CONTROLE DE ACESSO) */}
+                {gestaoSubTab === 'usuarios' && (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {users.map(u => (
+                        <div key={u.id} className="glass-panel p-6 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all group relative overflow-hidden">
+                          <div className={`absolute top-0 right-0 px-4 py-1 rounded-bl-2xl text-[8px] font-black uppercase tracking-widest ${
+                            u.role === 'admin' ? 'bg-amber-500/20 text-amber-500' : 
+                            u.role === 'superadmin' ? 'bg-primary/20 text-primary' : 
+                            'bg-sky-500/20 text-sky-500'
+                          }`}>
+                            {u.role}
+                          </div>
+
+                          <div className="flex justify-between items-start mb-6 pt-2">
+                            <div className="flex items-center gap-4">
+                              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${
+                                u.role === 'superadmin' ? 'bg-primary/10 border-primary/20' : 'bg-white/5 border-white/10'
+                              }`}>
+                                {u.role === 'superadmin' ? <ShieldCheck className="w-7 h-7 text-primary" /> : <UserCheck className="w-7 h-7 text-textMuted" />}
+                              </div>
+                              <div>
+                                <h4 className="text-white font-bold">{u.name}</h4>
+                                <div className="flex items-center gap-2">
+                                  <p className="text-[10px] text-textMuted font-medium">{u.email || 'Sem e-mail'}</p>
+                                  <span className="w-1 h-1 bg-white/10 rounded-full" />
+                                  <p className="text-[10px] text-primary font-black uppercase tracking-widest">{u.cargo || 'Membro'}</p>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 mt-6 pt-6 border-t border-white/5">
+                            <button onClick={() => handleOpenUserModal(u)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">Editar</button>
+                            <button onClick={() => handleOpenPasswordModal(u)} className="py-3 bg-white/5 hover:bg-amber-500/20 text-amber-500 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
+                              <Lock className="w-3 h-3" /> Senha
+                            </button>
+                            <button onClick={() => handleDeleteItem('user', u.id)} className="col-span-2 py-2 bg-red-500/5 hover:bg-red-500/20 text-red-500 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all">Remover Acesso</button>
+                          </div>
+                        </div>
+                      ))}
+
+                      <button onClick={() => handleOpenUserModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
+                        <div className="w-12 h-12 bg-white/5 group-hover:bg-primary/20 rounded-full flex items-center justify-center transition-all">
+                          <PlusCircle className="w-6 h-6 text-textMuted group-hover:text-primary" />
+                        </div>
+                        <p className="text-[10px] font-black text-textMuted uppercase tracking-widest">Novo Usuário</p>
+                      </button>
+                    </div>
+
+                    <div className="p-6 bg-primary/5 border border-primary/10 rounded-2xl flex gap-4 items-start">
+                      <Shield className="w-6 h-6 text-primary shrink-0 mt-1" />
+                      <div>
+                        <h5 className="text-white font-bold text-sm">Níveis de Permissão</h5>
+                        <p className="text-xs text-textMuted mt-1 leading-relaxed">
+                          **Superadmin:** Controle total (Dono do estabelecimento). <br/>
+                          **Admin:** Gestão operacional, edição de catálogo e equipe. <br/>
+                          **Profissional:** Consultas e alterações apenas na própria agenda.
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -2437,6 +2749,25 @@ export default function Settings() {
           editingItem={editingItem}
           form={serviceForm}
           setForm={setServiceForm}
+        />
+
+        <UserModal
+          show={showUserModal}
+          onClose={() => setShowUserModal(false)}
+          onSave={handleSaveUser}
+          editingItem={editingItem}
+          form={userForm}
+          setForm={setUserForm}
+          professionals={professionals}
+        />
+
+        <PasswordModal
+          show={showPasswordModal}
+          onClose={() => setShowPasswordModal(false)}
+          onSave={handleSavePassword}
+          editingItem={editingItem}
+          form={passwordForm}
+          setForm={setPasswordForm}
         />
 
 

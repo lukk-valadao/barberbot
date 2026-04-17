@@ -11,6 +11,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const { exec } = require('child_process');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 
 const app = express();
 app.set('trust proxy', true); // Essencial para Nginx Proxy
@@ -608,7 +609,135 @@ app.get('/api/finance/stats', async (req, res) => {
         console.error('[DATABASE ERROR]', err.message);
         res.status(500).json({ error: 'Failed to fetch financial stats' });
     }
-});// === ROUTES FOR PROFESSIONALS ===
+});
+
+// === ROUTES FOR USERS (AUTH) ===
+app.get('/api/users', async (req, res) => {
+    try {
+        const result = await pool.query('SELECT id, name, email, role, active, company_id, professional_id, created_at FROM users ORDER BY name ASC');
+        res.json(result.rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch users' });
+    }
+});
+
+app.post('/api/users', async (req, res) => {
+    const { name, email, password, role, company_id, professional_id, cargo } = req.body;
+    if (!name || !password || !role || !cargo) return res.status(400).json({ error: 'Name, password, role and cargo are required' });
+    
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        
+        const password_hash = await bcrypt.hash(password, 10);
+        let final_professional_id = professional_id || null;
+        let final_company_id = company_id || null;
+
+        // Se não for profissional, não deve ter professional_id vinculado
+        if (role !== 'professional') {
+            final_professional_id = null;
+        }
+
+        // Garantir que exista um company_id (unidade padrão)
+        if (!final_company_id) {
+            const companyRes = await client.query('SELECT id FROM companies LIMIT 1');
+            if (companyRes.rowCount > 0) final_company_id = companyRes.rows[0].id;
+        }
+
+        // Se for profissional e tiver cargo, mas não tiver ID de profissional vinculado, cria um novo
+        if (role === 'professional' && cargo && !final_professional_id) {
+            const slug = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '_');
+            const checkProf = await client.query('SELECT id FROM professionals WHERE id = $1', [slug]);
+            final_professional_id = checkProf.rowCount > 0 ? `${slug}_${Date.now()}` : slug;
+
+            await client.query(
+                `INSERT INTO professionals (id, name, role, active, company_id, specialties, working_hours) 
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [final_professional_id, name, cargo, true, final_company_id, '[]', JSON.stringify({
+                    seg: ["09:00-12:00", "13:00-19:00"], ter: ["09:00-12:00", "13:00-19:00"],
+                    qua: ["09:00-12:00", "13:00-19:00"], qui: ["09:00-12:00", "13:00-19:00"],
+                    sex: ["09:00-12:00", "13:00-20:00"], sab: ["09:00-12:00", "13:00-18:00"], dom: []
+                })]
+            );
+        }
+
+        const result = await client.query(
+            'INSERT INTO users (name, email, password_hash, role, company_id, professional_id, cargo) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, name, email, role, cargo',
+            [name, email || null, password_hash, role || 'manager', final_company_id, final_professional_id, cargo]
+        );
+
+        await client.query('COMMIT');
+        res.status(201).json(result.rows[0]);
+    } catch (err) {
+        await client.query('ROLLBACK');
+        if (err.code === '23505') return res.status(400).json({ error: 'Email already exists' });
+        console.error(err);
+        res.status(500).json({ error: 'Failed to create user' });
+    } finally {
+        client.release();
+    }
+});
+
+app.put('/api/users/:id', async (req, res) => {
+    const { name, email, role, active, professional_id, cargo } = req.body;
+    try {
+        const result = await pool.query(
+            'UPDATE users SET name = $1, email = $2, role = $3, active = $4, professional_id = $5, cargo = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING id, name, email, role, active, cargo',
+            [name, email || null, role, active, professional_id || null, cargo, req.params.id]
+        );
+        if (result.rowCount === 0) return res.status(404).json({ error: 'User not found' });
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to update user' });
+    }
+});
+
+app.patch('/api/users/:id/password', async (req, res) => {
+    const { password } = req.body;
+    if (!password) return res.status(400).json({ error: 'Password is required' });
+    
+    try {
+        const password_hash = await bcrypt.hash(password, 10);
+        const result = await pool.query(
+            'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+            [password_hash, req.params.id]
+        );
+        if (result.rowCount === 0) return res.status(404).json({ error: 'User not found' });
+        res.json({ success: true, message: 'Password updated successfully' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to update password' });
+    }
+});
+
+app.delete('/api/users/:id', async (req, res) => {
+    const { id } = req.params;
+    try {
+        // Verificar se o usuário existe e qual seu papel
+        const userRes = await pool.query('SELECT role FROM users WHERE id = $1', [id]);
+        if (userRes.rowCount === 0) return res.status(404).json({ error: 'User not found' });
+        
+        const userRole = userRes.rows[0].role;
+
+        // Se for superadmin, verificar se existem outros
+        if (userRole === 'superadmin') {
+            const countRes = await pool.query('SELECT COUNT(*) FROM users WHERE role = $1', ['superadmin']);
+            if (parseInt(countRes.rows[0].count) <= 1) {
+                return res.status(403).json({ error: 'Não é possível remover o último Superadmin ativo do sistema.' });
+            }
+        }
+
+        await pool.query('DELETE FROM users WHERE id = $1', [id]);
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to delete user' });
+    }
+});
+
+// === ROUTES FOR PROFESSIONALS ===
 app.get('/api/professionals', async (req, res) => {
     try {
         const result = await pool.query('SELECT * FROM professionals ORDER BY name ASC');
