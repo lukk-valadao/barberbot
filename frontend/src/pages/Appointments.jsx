@@ -102,6 +102,14 @@ export default function Appointments() {
     return `https://wa.me/${finalPhone}`;
   };
 
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '';
+    // Pega apenas a parte da data YYYY-MM-DD
+    const datePart = dateStr.split('T')[0];
+    const [year, month, day] = datePart.split('-');
+    return `${day}/${month}/${year}`;
+  };
+
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-white/5 pb-6">
@@ -179,7 +187,7 @@ export default function Appointments() {
                     <td className="px-6 py-4">
                       <div className="flex flex-col">
                         <span className="text-white font-medium">
-                          {new Date(app.appointment_date).toLocaleDateString('pt-BR')}
+                          {formatDate(app.appointment_date)}
                         </span>
                         <span className="text-xs text-textMuted flex items-center gap-1">
                           <Clock className="w-3 h-3" /> {app.appointment_time.substring(0, 5)}
