@@ -633,9 +633,14 @@ export default function Settings() {
 
   // Busca configurações do bot
   const fetchSettings = useCallback(() => {
+    console.log("[SETTINGS] Fetching settings...");
     fetchWithAuth(`${API_URL}/api/settings`)
-      .then(r => r.json())
+      .then(r => {
+        console.log("[SETTINGS] API Response status:", r.status);
+        return r.json();
+      })
       .then(d => {
+        console.log("[SETTINGS] Data loaded successfully. Keys:", Object.keys(d));
         setSettings(d);
         setDraftSettings(JSON.parse(JSON.stringify(d)));
 
@@ -645,7 +650,10 @@ export default function Settings() {
 
         setLoading(false);
       })
-      .catch(e => { console.error(e); setLoading(false); });
+      .catch(e => { 
+        console.error("[SETTINGS] Fetch Error:", e); 
+        setLoading(false); 
+      });
   }, []);
 
   const fetchBotStatus = useCallback(() => {
