@@ -73,8 +73,8 @@ const exportLimiter = rateLimit({
 
 app.use(generalLimiter);
 
-app.use(express.json({ limit: '10mb' })); // Aumentado para suportar upload de base64
-
+app.use(express.json({ limit: '50mb' })); // Aumentado para suportar upload grande de base64
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // === SERVIR ARQUIVOS ESTÁTICOS (GALERIA E LOGO) ===
 app.use('/bot_assets', express.static('/app/bot_assets'));
 
@@ -614,7 +614,7 @@ app.get('/api/finance/stats', async (req, res) => {
 // === ROUTES FOR USERS (AUTH) ===
 app.get('/api/users', async (req, res) => {
     try {
-        const result = await pool.query('SELECT id, name, email, role, active, company_id, professional_id, created_at FROM users ORDER BY name ASC');
+        const result = await pool.query('SELECT id, name, email, role, active, company_id, professional_id, cargo, created_at FROM users ORDER BY name ASC');
         res.json(result.rows);
     } catch (err) {
         console.error(err);
@@ -683,10 +683,19 @@ app.put('/api/users/:id', async (req, res) => {
     const { name, email, role, active, professional_id, cargo } = req.body;
     try {
         const result = await pool.query(
-            'UPDATE users SET name = $1, email = $2, role = $3, active = $4, professional_id = $5, cargo = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING id, name, email, role, active, cargo',
+            'UPDATE users SET name = $1, email = $2, role = $3, active = $4, professional_id = $5, cargo = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING id, name, email, role, active, cargo, professional_id',
             [name, email || null, role, active, professional_id || null, cargo, req.params.id]
         );
         if (result.rowCount === 0) return res.status(404).json({ error: 'User not found' });
+
+        // Sincroniza os dados principais com o profissional vinculado
+        if (professional_id) {
+            await pool.query(
+                'UPDATE professionals SET name = $1, role = $2, active = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
+                [name, cargo || 'barbeiro', active, professional_id]
+            );
+        }
+
         res.json(result.rows[0]);
     } catch (err) {
         console.error(err);
@@ -716,10 +725,11 @@ app.delete('/api/users/:id', async (req, res) => {
     const { id } = req.params;
     try {
         // Verificar se o usuário existe e qual seu papel
-        const userRes = await pool.query('SELECT role FROM users WHERE id = $1', [id]);
+        const userRes = await pool.query('SELECT role, professional_id FROM users WHERE id = $1', [id]);
         if (userRes.rowCount === 0) return res.status(404).json({ error: 'User not found' });
         
         const userRole = userRes.rows[0].role;
+        const professionalId = userRes.rows[0].professional_id;
 
         // Se for superadmin, verificar se existem outros
         if (userRole === 'superadmin') {
@@ -730,6 +740,12 @@ app.delete('/api/users/:id', async (req, res) => {
         }
 
         await pool.query('DELETE FROM users WHERE id = $1', [id]);
+        
+        // Excluir também a ficha do profissional órfão
+        if (professionalId) {
+            await pool.query('DELETE FROM professionals WHERE id = $1', [professionalId]);
+        }
+
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -740,7 +756,7 @@ app.delete('/api/users/:id', async (req, res) => {
 // === ROUTES FOR PROFESSIONALS ===
 app.get('/api/professionals', async (req, res) => {
     try {
-        const result = await pool.query('SELECT * FROM professionals ORDER BY name ASC');
+        const result = await pool.query('SELECT p.* FROM professionals p INNER JOIN users u ON u.professional_id = p.id WHERE u.active = true ORDER BY p.name ASC');
         res.json(result.rows);
     } catch (err) {
         console.error(err);

@@ -22,6 +22,7 @@ COPY --from=build /app/dist /usr/share/nginx/html
 # Configuração Nginx com Security Headers
 RUN echo 'server { \
     listen 80; \
+    client_max_body_size 50M; \
     \
     # Security Headers \
     add_header X-Frame-Options "SAMEORIGIN" always; \

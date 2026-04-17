@@ -43,8 +43,8 @@ export function Sidebar() {
 
   return (
     <aside className="w-64 glass-panel border-r border-border h-screen sticky top-0 flex flex-col transition-all duration-300">
-      <div className="p-6 flex items-center gap-3">
-        <img src={logo} alt="Whatabotz" className="h-10 w-auto drop-shadow-md object-contain" />
+      <div className="p-6 flex items-center justify-center gap-3">
+        <img src={logo} alt="Whatabotz" className="h-16 max-w-[180px] w-auto drop-shadow-md object-contain" />
       </div>
 
       <nav className="flex-1 px-4 mt-6 space-y-2">

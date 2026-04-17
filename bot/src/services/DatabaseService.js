@@ -188,8 +188,8 @@ class DatabaseService {
     async getProfessionals(activeOnly = true) {
         try {
             const query = activeOnly
-                ? 'SELECT * FROM professionals WHERE active = true ORDER BY name ASC'
-                : 'SELECT * FROM professionals ORDER BY name ASC';
+                ? 'SELECT p.* FROM professionals p INNER JOIN users u ON u.professional_id = p.id WHERE u.active = true ORDER BY p.name ASC'
+                : 'SELECT p.* FROM professionals p INNER JOIN users u ON u.professional_id = p.id ORDER BY p.name ASC';
             const result = await this.pool.query(query);
             return result.rows;
         } catch (error) {

@@ -184,16 +184,15 @@ const ProfessionalModal = memo(({ show, onClose, onSave, editingItem, onDelete, 
             </select>
           </div>
           <div className="space-y-2">
-            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status</label>
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status de Serviço (Gerido em Usuários)</label>
             <div className="flex items-center gap-4 pt-2">
-              <button
-                type="button"
-                onClick={() => setForm({ ...form, active: !form.active })}
-                className={`flex items-center gap-2 px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+              <div
+                className={`flex items-center gap-2 px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all cursor-not-allowed ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+                title="Para ativar/inativar este profissional, gerencie o acesso dele na aba Usuários."
               >
                 {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
                 {form.active ? 'Ativo na Unidade' : 'Inativo / Folga'}
-              </button>
+              </div>
               {editingItem && (
                 <button
                   type="button"
@@ -227,6 +226,44 @@ const ProfessionalModal = memo(({ show, onClose, onSave, editingItem, onDelete, 
             value={form.working_hours}
             onChange={(val) => setForm({ ...form, working_hours: val })}
           />
+        </div>
+      </div>
+    </Modal>
+  );
+});
+
+const AddMemberModal = memo(({ show, onClose, users, onConfirm }) => {
+  const [selectedUid, setSelectedUid] = useState('');
+  
+  useEffect(() => {
+    if (!show) setSelectedUid('');
+  }, [show]);
+
+  if (!show) return null;
+
+  return (
+    <Modal
+      title="Selecionar Novo Membro"
+      show={show}
+      onClose={onClose}
+      onSave={selectedUid ? () => onConfirm(selectedUid) : null}
+    >
+      <div className="space-y-6 min-h-[200px]">
+        <div className="space-y-3 p-6 bg-primary/5 rounded-3xl border border-primary/20">
+          <label className="text-sm font-black text-primary uppercase tracking-widest px-1">Barbeiros na Base</label>
+          <select
+            value={selectedUid}
+            onChange={(e) => setSelectedUid(e.target.value)}
+            className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
+          >
+            <option value="">Selecione um usuário...</option>
+            {users.filter(u => u.role !== 'superadmin' && u.role !== 'manager').map(u => (
+              <option key={u.id} value={u.id} disabled={!!u.professional_id}>
+                {u.name} ({u.cargo || 'Membro'}) {u.professional_id ? '- Já na equipe' : ''}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-textMuted italic pt-2">Profissionais em tom mais claro já possuem perfil ativo na vitrine (foram adicionados automaticamente).</p>
         </div>
       </div>
     </Modal>
@@ -610,6 +647,7 @@ export default function Settings() {
 
   // MODAIS E FORMULÁRIOS (NOVO - ESTADO NO PAI PARA ESTABILIDADE)
   const [showProfModal, setShowProfModal] = useState(false);
+  const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -869,6 +907,67 @@ export default function Settings() {
     setProfForm(null);
   }, []);
 
+  const handleAddMemberConfirm = useCallback(async (uid) => {
+    setIsGestaoLoading(true);
+    const u = users.find(user => user.id == uid);
+    if (!u) {
+      setIsGestaoLoading(false);
+      return;
+    }
+
+    try {
+      const suggestedId = u.email ? u.email.split('@')[0] : u.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '_');
+      
+      const newProf = {
+        id: suggestedId,
+        name: u.name,
+        role: u.cargo || 'barbeiro',
+        specialties: [],
+        active: true,
+        working_hours: {
+          seg: ["09:00-12:00", "13:00-19:00"], ter: ["09:00-12:00", "13:00-19:00"],
+          qua: ["09:00-12:00", "13:00-19:00"], qui: ["09:00-12:00", "13:00-19:00"],
+          sex: ["09:00-12:00", "13:00-20:00"], sab: ["09:00-12:00", "13:00-18:00"], dom: []
+        }
+      };
+
+      const res = await fetchWithAuth(`${API_URL}/api/professionals`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newProf)
+      });
+
+      if (res.ok) {
+        const savedProf = await res.json();
+        
+        await fetchWithAuth(`${API_URL}/api/users/${u.id}`, {
+           method: 'PUT',
+           headers: { 'Content-Type': 'application/json' },
+           body: JSON.stringify({
+              name: u.name,
+              email: u.email,
+              role: u.role === 'manager' ? 'professional' : u.role,
+              active: u.active,
+              professional_id: savedProf.id,
+              cargo: u.cargo || 'barbeiro'
+           })
+        });
+
+        setShowAddMemberModal(false);
+        fetchProfessionals();
+        fetchUsers();
+        setSystemMessage({ type: 'success', text: 'Barbeiro adicionado à equipe!' });
+      } else {
+        const err = await res.json();
+        setSystemMessage({ type: 'error', text: err.error || 'Falha ao salvar' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão' });
+    }
+    setIsGestaoLoading(false);
+  }, [users, fetchProfessionals, fetchUsers]);
+
   const handleSaveProfessional = useCallback(async () => {
     if (!profForm) return;
     setIsGestaoLoading(true);
@@ -886,7 +985,7 @@ export default function Settings() {
       if (res.ok) {
         setShowProfModal(false);
         fetchProfessionals();
-        setSystemMessage({ type: 'success', text: isEdit ? 'Perfil atualizado!' : 'Barbeiro adicionado!' });
+        setSystemMessage({ type: 'success', text: 'Perfil atualizado!' });
       } else {
         const err = await res.json();
         setSystemMessage({ type: 'error', text: err.error || 'Falha ao salvar' });
@@ -976,9 +1075,20 @@ export default function Settings() {
   const handleSaveUser = useCallback(async () => {
     if (!userForm) return;
     
-    // Validação de campos obrigatórios
-    if (!userForm.name || !userForm.role || !userForm.cargo || (!editingItem && !userForm.password)) {
-      setSystemMessage({ type: 'error', text: 'Nome, Senha, Nível e Cargo são obrigatórios.' });
+    if (!userForm.name) {
+      setSystemMessage({ type: 'error', text: 'O campo Nome é obrigatório.' });
+      return;
+    }
+    if (!userForm.role) {
+      setSystemMessage({ type: 'error', text: 'O campo Nível de Acesso (Role) é obrigatório.' });
+      return;
+    }
+    if (!editingItem && !userForm.password) {
+      setSystemMessage({ type: 'error', text: 'O campo Senha é obrigatório para novos usuários.' });
+      return;
+    }
+    if (!userForm.cargo) {
+      setSystemMessage({ type: 'error', text: 'O campo Cargo/Função é obrigatório. Por favor, preencha-o.' });
       return;
     }
 
@@ -997,6 +1107,7 @@ export default function Settings() {
       if (res.ok) {
         setShowUserModal(false);
         fetchUsers();
+        fetchProfessionals(); // Sincroniza a vitrine de profissionais instantaneamente (pois o backend cria-os automaticamente)
         setSystemMessage({ type: 'success', text: isEdit ? 'Usuário atualizado!' : 'Usuário criado!' });
       } else {
         const err = await res.json();
@@ -1007,7 +1118,7 @@ export default function Settings() {
       setSystemMessage({ type: 'error', text: 'Erro de conexão' });
     }
     setIsGestaoLoading(false);
-  }, [userForm, editingItem, fetchUsers]);
+  }, [userForm, editingItem, fetchUsers, fetchProfessionals]);
 
   const handleOpenPasswordModal = useCallback((item) => {
     setEditingItem(item);
@@ -1871,7 +1982,7 @@ export default function Settings() {
                 {/* MÓDULO: EQUIPE (BARBEIROS) */}
                 {gestaoSubTab === 'equipe' && (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {professionals.map(p => (
+                    {professionals.filter(p => p.active).map(p => (
                       <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all group">
                         <div className="flex justify-between items-start mb-6">
                           <div className="flex items-center gap-4">
@@ -1913,13 +2024,6 @@ export default function Settings() {
                         </div>
                       </div>
                     ))}
-
-                    <button onClick={() => handleOpenUserModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
-                      <div className="w-12 h-12 bg-white/5 group-hover:bg-primary/20 rounded-full flex items-center justify-center transition-all">
-                        <PlusCircle className="w-6 h-6 text-textMuted group-hover:text-primary" />
-                      </div>
-                      <p className="text-[10px] font-black text-textMuted uppercase tracking-widest">Novo Usuário / Membro</p>
-                    </button>
                   </div>
                 )}
 
@@ -2748,6 +2852,13 @@ export default function Settings() {
           onDelete={handleDeleteItem}
           form={profForm}
           setForm={setProfForm}
+        />
+
+        <AddMemberModal
+          show={showAddMemberModal}
+          onClose={() => setShowAddMemberModal(false)}
+          users={users}
+          onConfirm={handleAddMemberConfirm}
         />
 
         <ServiceModal
