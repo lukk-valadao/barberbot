@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, memo, useMemo } from 'react';
-import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck } from 'lucide-react';
+import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck, ShoppingBag } from 'lucide-react';
 
 import { API_URL, fetchWithAuth } from '../api';
 
@@ -282,7 +282,7 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
     >
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="md:col-span-2 space-y-2">
-          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nome do Serviço / Produto</label>
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nome do Serviço Profissional</label>
           <input
             type="text"
             value={form.name}
@@ -298,11 +298,11 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
-            placeholder="Breve descrição do que está incluso..."
+            placeholder="Breve descrição do trabalho do barbeiro..."
           />
         </div>
         <div className="space-y-2">
-          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Preço Sugerido (R$)</label>
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Preço do Serviço (R$)</label>
           <div className="relative">
             <span className="absolute left-6 top-1/2 -translate-y-1/2 text-textMuted font-bold">R$</span>
             <input
@@ -337,15 +337,14 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
           </div>
         </div>
         <div className="space-y-2">
-          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Categoria</label>
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Tipo de Serviço</label>
           <select
             value={form.category}
             onChange={(e) => setForm({ ...form, category: e.target.value })}
             className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
           >
-            <option value="serviço">Serviço de Barbearia</option>
-            <option value="produto">Produto p/ Venda</option>
-            <option value="combo">Combo / Pacote</option>
+            <option value="serviço">Corte / Barba / Estética</option>
+            <option value="combo">Combo / Pacote Especial</option>
           </select>
         </div>
         <div className="space-y-2">
@@ -357,6 +356,88 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
           >
             {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
             {form.active ? 'Disponível no Menu do Bot' : 'Oculto para Clientes'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+});
+
+const ProductModal = memo(({ show, onClose, onSave, editingItem, form, setForm }) => {
+  if (!show || !form) return null;
+
+  return (
+    <Modal
+      title={editingItem ? "Editar Produto" : "Novo Produto para Venda"}
+      show={show}
+      onClose={onClose}
+      onSave={() => onSave(form)}
+    >
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="md:col-span-2 space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nome do Produto</label>
+          <input
+            type="text"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+            placeholder="ex: Pomada Modeladora Efeito Matte"
+          />
+        </div>
+        <div className="md:col-span-2 space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Descrição do Produto</label>
+          <textarea
+            rows={2}
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+            placeholder="Ex: Fragrância suave, fixação forte, ideal para penteados curtos."
+          />
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Preço de Venda (R$)</label>
+          <div className="relative">
+            <span className="absolute left-6 top-1/2 -translate-y-1/2 text-textMuted font-bold">R$</span>
+            <input
+              type="number"
+              step="0.01"
+              value={form.price || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                  setForm({ ...form, price: val })
+                }
+              }}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl pl-14 pr-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="0.00"
+            />
+          </div>
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Quantidade em Estoque</label>
+          <div className="relative">
+            <span className="absolute right-6 top-1/2 -translate-y-1/2 text-textMuted font-bold">un</span>
+            <input
+              type="number"
+              value={form.stock || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                setForm({ ...form, stock: val === '' ? '' : parseInt(val) })
+              }}
+              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm"
+              placeholder="10"
+            />
+          </div>
+        </div>
+        <div className="md:col-span-2 space-y-2 pt-4">
+          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status de Venda</label>
+          <button
+            type="button"
+            onClick={() => setForm({ ...form, active: !form.active })}
+            className={`w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+          >
+            {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+            {form.active ? 'Ativo para Venda' : 'Indisponível / Fora de Estoque'}
           </button>
         </div>
       </div>
@@ -641,6 +722,7 @@ export default function Settings() {
   // GESTÃO (NOVO)
   const [professionals, setProfessionals] = useState([]);
   const [dbServices, setDbServices] = useState([]);
+  const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
   const [gestaoSubTab, setGestaoSubTab] = useState('equipe');
   const [isGestaoLoading, setIsGestaoLoading] = useState(false);
@@ -649,11 +731,13 @@ export default function Settings() {
   const [showProfModal, setShowProfModal] = useState(false);
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
+  const [showProductModal, setShowProductModal] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [profForm, setProfForm] = useState(null);
   const [serviceForm, setServiceForm] = useState(null);
+  const [productForm, setProductForm] = useState(null);
   const [userForm, setUserForm] = useState(null);
   const [passwordForm, setPasswordForm] = useState({ password: '', confirmPassword: '' });
 
@@ -790,8 +874,25 @@ export default function Settings() {
   const fetchServices = useCallback(async () => {
     try {
       const res = await fetchWithAuth(`${API_URL}/api/services`);
-      if (res.ok) setDbServices(await res.json());
-    } catch (e) { console.error('Erro ao buscar serviços:', e); }
+      if (res.ok) {
+        const data = await res.json();
+        setDbServices(data);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+  const fetchProducts = useCallback(async () => {
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/products`);
+      if (res.ok) {
+        const data = await res.json();
+        setProducts(data);
+      }
+    } catch (e) {
+      console.error(e);
+    }
   }, []);
 
   const fetchUsers = useCallback(async () => {
@@ -804,7 +905,7 @@ export default function Settings() {
   useEffect(() => {
     if (activeTab === 'gestao') {
       setIsGestaoLoading(true);
-      Promise.all([fetchProfessionals(), fetchServices(), fetchUsers()]).finally(() => setIsGestaoLoading(false));
+      Promise.all([fetchProfessionals(), fetchServices(), fetchProducts(), fetchUsers()]).finally(() => setIsGestaoLoading(false));
     }
   }, [activeTab]);
 
@@ -1011,6 +1112,49 @@ export default function Settings() {
     setServiceForm(null);
   }, []);
 
+  const handleOpenProductModal = useCallback((product = null) => {
+    setEditingItem(product);
+    setProductForm(product ? JSON.parse(JSON.stringify(product)) : {
+      name: '', description: '', price: 0, stock: 0, active: true
+    });
+    setShowProductModal(true);
+  }, []);
+
+  const handleCloseProductModal = useCallback(() => {
+    setShowProductModal(false);
+    setEditingItem(null);
+    setProductForm(null);
+  }, []);
+
+  const handleSaveProduct = useCallback(async () => {
+    if (!productForm) return;
+    setIsGestaoLoading(true);
+    try {
+      const isEdit = !!editingItem;
+      const url = isEdit ? `${API_URL}/api/products/${editingItem.id}` : `${API_URL}/api/products`;
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await fetchWithAuth(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(productForm)
+      });
+
+      if (res.ok) {
+        setShowProductModal(false);
+        fetchProducts();
+        setSystemMessage({ type: 'success', text: isEdit ? 'Produto atualizado!' : 'Produto adicionado!' });
+      } else {
+        const err = await res.json();
+        setSystemMessage({ type: 'error', text: err.error || 'Falha ao salvar' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro de conexão' });
+    }
+    setIsGestaoLoading(false);
+  }, [productForm, editingItem, fetchProducts]);
+
   const handleSaveService = useCallback(async () => {
     if (!serviceForm) return;
     setIsGestaoLoading(true);
@@ -1041,15 +1185,16 @@ export default function Settings() {
   }, [serviceForm, editingItem, fetchServices]);
 
   const handleDeleteItem = useCallback(async (type, id) => {
-    if (!window.confirm(`Tem certeza que deseja excluir este ${type === 'prof' ? 'barbeiro' : type === 'service' ? 'serviço' : 'usuário'}? Esta ação é irreversível.`)) return;
+    if (!window.confirm(`Tem certeza que deseja excluir este ${type === 'prof' ? 'barbeiro' : type === 'service' ? 'serviço' : type === 'product' ? 'produto' : 'usuário'}? Esta ação é irreversível.`)) return;
 
     setIsGestaoLoading(true);
     try {
-      const url = `${API_URL}/api/${type === 'prof' ? 'professionals' : type === 'service' ? 'services' : 'users'}/${id}`;
+      const url = `${API_URL}/api/${type === 'prof' ? 'professionals' : type === 'service' ? 'services' : type === 'product' ? 'products' : 'users'}/${id}`;
       const res = await fetchWithAuth(url, { method: 'DELETE' });
       if (res.ok) {
         if (type === 'prof') fetchProfessionals();
         else if (type === 'service') fetchServices();
+        else if (type === 'product') fetchProducts();
         else fetchUsers();
         setSystemMessage({ type: 'success', text: 'Excluído com sucesso!' });
       } else {
@@ -1967,8 +2112,7 @@ export default function Settings() {
 
                 <button onClick={() => setGestaoSubTab('equipe')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'equipe' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Equipe</button>
                 <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Catálogo</button>
-                <button onClick={() => setGestaoSubTab('clientes')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'clientes' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Clientes</button>
-                <button onClick={() => setGestaoSubTab('agenda')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'agenda' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Agenda</button>
+                <button onClick={() => setGestaoSubTab('produtos')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'produtos' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Produtos</button>
                 <button onClick={() => setGestaoSubTab('usuarios')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'usuarios' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Usuários</button>
             </header>
 
@@ -2063,68 +2207,52 @@ export default function Settings() {
                   </div>
                 )}
 
-                {/* MÓDULO: CLIENTES (BASE DE LEADS) */}
-                {gestaoSubTab === 'clientes' && (
+                {/* MÓDULO: PRODUTOS (ESTOQUE) */}
+                {gestaoSubTab === 'produtos' && (
                   <div className="glass-panel p-8 rounded-[3rem] border border-white/5 space-y-6">
                     <div className="flex justify-between items-center px-2">
                       <div className="flex gap-4">
-                        <div className="bg-primary/10 p-3 rounded-2xl border border-primary/20"><Users className="w-6 h-6 text-primary" /></div>
+                        <div className="bg-amber-500/10 p-3 rounded-2xl border border-amber-500/20"><ShoppingBag className="w-6 h-6 text-amber-500" /></div>
                         <div>
-                          <h4 className="text-xl font-bold text-white uppercase tracking-tight">Base de Clientes</h4>
-                          <p className="text-[10px] text-textMuted font-black uppercase tracking-widest italic">{intelCounts.total_leads || 0} clientes cadastrados na rede</p>
+                          <h4 className="text-xl font-bold text-white uppercase tracking-tight">Produtos de Venda</h4>
+                          <p className="text-[10px] text-textMuted font-black uppercase tracking-widest italic">{products.length} itens cadastrados</p>
                         </div>
                       </div>
-                      <button onClick={fetchIntelligence} className="flex items-center gap-2 text-[10px] font-black uppercase text-primary tracking-widest hover:text-white transition-all"><RefreshCw className="w-4 h-4" /> Atualizar Base</button>
+                      <button onClick={fetchProducts} className="flex items-center gap-2 text-[10px] font-black uppercase text-primary tracking-widest hover:text-white transition-all"><RefreshCw className="w-4 h-4" /> Atualizar Estoque</button>
                     </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left">
-                        <thead>
-                          <tr className="text-[10px] text-textMuted uppercase font-black tracking-widest border-b border-white/5">
-                            <th className="pb-4 pt-10 px-4">Nome</th>
-                            <th className="pb-4 pt-10 px-4">Telefone</th>
-                            <th className="pb-4 pt-10 px-4">E-mail</th>
-                            <th className="pb-4 pt-10 px-4">Última Visita</th>
-                            <th className="pb-4 pt-10 px-4 text-right">Ações</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(fallbacks || []).slice(0, 10).map(lead => (
-                            <tr key={lead.id} className="border-b border-white/[0.02] hover:bg-white/[0.02] transition-colors group">
-                              <td className="py-5 px-4"><span className="text-white font-bold block">{lead.nome || 'Visitante'}</span></td>
-                              <td className="py-5 px-4 text-textMuted text-xs font-medium italic">{lead.phone_id}</td>
-                              <td className="py-5 px-4 text-textMuted text-xs">{lead.email || '-'}</td>
-                              <td className="py-5 px-4 text-[10px] text-textMuted uppercase">{new Date(lead.created_at || lead.salvo_em).toLocaleDateString()}</td>
-                              <td className="py-5 px-4 text-right">
-                                <button className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-all opacity-0 group-hover:opacity-100"><ArrowRight className="w-4 h-4 text-primary" /></button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {products.map(p => (
+                        <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-white/5 hover:border-amber-500/20 transition-all group relative">
+                          <div className="flex justify-between items-start mb-4">
+                            <div className="space-y-1">
+                              <h4 className="text-white font-bold">{p.name}</h4>
+                              <p className="text-[10px] text-textMuted uppercase font-black tracking-widest italic">{p.description || 'Sem descrição'}</p>
+                            </div>
+                            <div className={`w-2 h-2 rounded-full ${p.active ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' : 'bg-red-500 shadow-[0_0_10px_#ef4444]'}`} />
+                          </div>
 
-                {/* MÓDULO: AGENDA (VISUALIZAÇÃO DE HORÁRIOS) */}
-                {gestaoSubTab === 'agenda' && (
-                  <div className="glass-panel p-10 rounded-[3rem] border border-white/5 space-y-8 bg-gradient-to-br from-white/[0.02] to-transparent">
-                    <div className="flex justify-between items-center border-b border-white/5 pb-8">
-                      <div className="flex gap-4">
-                        <div className="bg-sky-500/10 p-4 rounded-[1.5rem] border border-sky-500/20"><Calendar className="w-8 h-8 text-sky-400" /></div>
-                        <div>
-                          <h4 className="text-2xl font-black text-white uppercase tracking-tighter">Agenda Operacional</h4>
-                          <p className="text-[10px] text-textMuted font-black uppercase tracking-widest italic mt-1">Sincronização em tempo real com os agendamentos do Bot</p>
+                          <div className="flex justify-between items-end mt-8 pt-4 border-t border-white/5">
+                            <div>
+                              <p className="text-[10px] text-textMuted uppercase font-black tracking-widest mb-1">Preço unitário</p>
+                              <p className="text-xl font-black text-amber-500">R$ {parseFloat(p.price || 0).toFixed(2)}</p>
+                            </div>
+                            <div className="text-right">
+                              <p className="text-[10px] text-textMuted uppercase font-black tracking-widest mb-1">Estoque</p>
+                              <p className={`text-sm font-bold ${p.stock <= 5 ? 'text-red-400' : 'text-white'}`}>{p.stock} un</p>
+                            </div>
+                          </div>
+
+                          <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button onClick={() => handleOpenProductModal(p)} className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-all"><Sliders className="w-4 h-4 text-primary" /></button>
+                            <button onClick={() => handleDeleteItem('product', p.id)} className="p-2 bg-white/5 hover:bg-red-500/10 rounded-lg transition-all group/del"><Trash2 className="w-4 h-4 text-textMuted group-hover/del:text-red-400" /></button>
+                          </div>
                         </div>
-                      </div>
-                    </div>
+                      ))}
 
-                    <div className="py-20 flex flex-col items-center gap-6 text-center opacity-40">
-                      <Calendar className="w-16 h-16 text-textMuted" />
-                      <div className="max-w-xs">
-                        <p className="text-sm font-bold text-textMuted uppercase tracking-widest">Painel Calendário em Construção</p>
-                        <p className="text-[10px] text-textMuted mt-4 uppercase font-bold px-4 py-2 border border-white/5 rounded-full">Próxima Release: Visualização GANTT</p>
-                      </div>
+                      <button onClick={() => handleOpenProductModal()} className="glass-panel p-8 rounded-[2.5rem] border border-dashed border-white/10 hover:border-amber-500/40 flex items-center justify-center gap-4 transition-all text-textMuted hover:text-amber-400 font-black uppercase text-[10px] tracking-widest">
+                        <PlusCircle className="w-6 h-6" /> Adicionar Novo Produto
+                      </button>
                     </div>
                   </div>
                 )}
@@ -2887,6 +3015,15 @@ export default function Settings() {
           editingItem={editingItem}
           form={passwordForm}
           setForm={setPasswordForm}
+        />
+
+        <ProductModal
+          show={showProductModal}
+          onClose={handleCloseProductModal}
+          onSave={handleSaveProduct}
+          editingItem={editingItem}
+          form={productForm}
+          setForm={setProductForm}
         />
 
 

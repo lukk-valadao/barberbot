@@ -175,6 +175,20 @@ async function ensureLegacyTables() {
         );
     `);
 
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS products (
+            id            SERIAL PRIMARY KEY,
+            name          VARCHAR(100) NOT NULL,
+            description   TEXT,
+            price         NUMERIC(10,2) DEFAULT 0.0,
+            stock         INT DEFAULT 0,
+            active        BOOLEAN DEFAULT true,
+            metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
     // Gestão Agenda: Appointments (Garante colunas financeiras)
     await pool.query(`
         CREATE TABLE IF NOT EXISTS appointments (
@@ -220,6 +234,25 @@ async function ensureLegacyTables() {
         `);
     }
 
+    // Garante colunas na tabela products
+    const productColumns = [
+        { name: 'selling_price', type: 'NUMERIC(10,2) DEFAULT 0.0' },
+        { name: 'stock_quantity', type: 'INT DEFAULT 0' },
+        { name: 'active', type: 'BOOLEAN DEFAULT true' },
+        { name: 'metadata', type: "JSONB NOT NULL DEFAULT '{}'::jsonb" }
+    ];
+
+    for (const col of productColumns) {
+        await pool.query(`
+            DO $$ 
+            BEGIN 
+                IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='products' AND column_name='${col.name}') THEN
+                    ALTER TABLE products ADD COLUMN ${col.name} ${col.type};
+                END IF;
+            END $$;
+        `);
+    }
+
     // Migração automática de dados legados (settings JSON -> Tabelas Dedicadas)
     try {
         const profsRes = await pool.query('SELECT COUNT(*) FROM professionals');
@@ -259,7 +292,7 @@ async function ensureLegacyTables() {
         $$ LANGUAGE plpgsql;
     `);
 
-    const tables = ['professionals', 'services', 'appointments'];
+    const tables = ['professionals', 'services', 'appointments', 'products'];
     for (const table of tables) {
         await pool.query(`
             DO $$
@@ -858,6 +891,62 @@ app.delete('/api/services/:id', async (req, res) => {
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Failed to delete service' });
+    }
+});
+
+// === ROUTES FOR PRODUCTS ===
+app.get('/api/products', async (req, res) => {
+    try {
+        const { activeOnly } = req.query;
+        let query = 'SELECT id, name, description, selling_price as price, stock_quantity as stock, active, metadata FROM products';
+        if (activeOnly === 'true') query += ' WHERE active = true';
+        query += ' ORDER BY name ASC';
+        const result = await pool.query(query);
+        res.json(result.rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to fetch products' });
+    }
+});
+
+app.post('/api/products', async (req, res) => {
+    const { name, description, price, stock, active, metadata } = req.body;
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    try {
+        const result = await pool.query(
+            'INSERT INTO products (name, description, selling_price, stock_quantity, active, metadata) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, description, selling_price as price, stock_quantity as stock, active, metadata',
+            [name, description, price || 0, stock || 0, active !== false, JSON.stringify(metadata || {})]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to create product' });
+    }
+});
+
+app.put('/api/products/:id', async (req, res) => {
+    const { name, description, price, stock, active, metadata } = req.body;
+    try {
+        const result = await pool.query(
+            'UPDATE products SET name = $1, description = $2, selling_price = $3, stock_quantity = $4, active = $5, metadata = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING id, name, description, selling_price as price, stock_quantity as stock, active, metadata',
+            [name, description, price, stock, active, JSON.stringify(metadata || {}), req.params.id]
+        );
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Product not found' });
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to update product' });
+    }
+});
+
+app.delete('/api/products/:id', async (req, res) => {
+    try {
+        const result = await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+        if (result.rowCount === 0) return res.status(404).json({ error: 'Product not found' });
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to delete product' });
     }
 });
 

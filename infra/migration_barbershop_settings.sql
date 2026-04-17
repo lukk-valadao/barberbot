@@ -17,7 +17,7 @@ INSERT INTO settings (category, key, value) VALUES
     "horario_funcionamento": "Ter-Sáb 09:00-20:00",
     "horario_suporte": "Ter-Sáb 10:00-18:00",
     "formas_pagamento": ["Pix", "Dinheiro", "Cartão de Débito/Crédito"],
-    "instagram": "@estiloenavalha",
+    "instagram": "@estilonavalha",
     "linkedin": "",
     "github": "",
     "tempo_resposta": "Geralmente em 5 min"
