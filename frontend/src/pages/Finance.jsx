@@ -20,11 +20,17 @@ export default function Finance() {
     fetchWithAuth(`${API_URL}/api/finance/stats?${params.toString()}`)
       .then(r => r.json())
       .then(d => {
-        setStats(d);
+        if (d && !d.error) {
+          setStats(d);
+        } else {
+          console.warn('API de finanças retornou erro ou formato inválido:', d);
+          setStats({ by_professional: [], summary: {} });
+        }
         setLoading(false);
       })
       .catch(e => {
-        console.error(e);
+        console.error('Erro na busca de estatísticas:', e);
+        setStats({ by_professional: [], summary: {} });
         setLoading(false);
       });
   };
@@ -128,9 +134,9 @@ export default function Finance() {
                  <BarChart3 className="w-5 h-5 text-primary" /> Faturamento por Profissional
               </h3>
            </div>
-           <div className="h-[300px] w-full">
+           <div className="h-[300px] w-full min-h-[300px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={stats.by_professional}>
+                <BarChart data={stats?.by_professional || []}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" vertical={false} />
                   <XAxis dataKey="professional_name" stroke="#6b7280" fontSize={12} tickLine={false} axisLine={false} />
                   <YAxis stroke="#6b7280" fontSize={12} tickLine={false} axisLine={false} tickFormatter={(v) => `R$ ${v}`} />
@@ -140,7 +146,7 @@ export default function Finance() {
                     itemStyle={{ color: '#ffffff' }}
                   />
                   <Bar dataKey="faturamento_total" radius={[8, 8, 0, 0]}>
-                    {stats.by_professional.map((entry, index) => (
+                    {(stats?.by_professional || []).map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                     ))}
                   </Bar>
@@ -158,13 +164,13 @@ export default function Finance() {
               <ResponsiveContainer width="100%" height="100%">
                  <PieChart>
                     <Pie
-                      data={stats.by_professional}
+                      data={stats?.by_professional || []}
                       innerRadius={60}
                       outerRadius={80}
                       paddingAngle={5}
                       dataKey="total_atendimentos"
                     >
-                      {stats.by_professional.map((entry, index) => (
+                      {(stats?.by_professional || []).map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                       ))}
                     </Pie>
@@ -179,13 +185,13 @@ export default function Finance() {
               </div>
            </div>
            <div className="space-y-3 pt-4 border-t border-white/5">
-              {stats.by_professional.map((prof, idx) => (
-                <div key={prof.professional_id} className="flex items-center justify-between text-xs">
+              {(stats?.by_professional || []).map((prof, idx) => (
+                <div key={prof.professional_id || idx} className="flex items-center justify-between text-xs">
                    <div className="flex items-center gap-2">
                       <div className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }}></div>
-                      <span className="text-textMuted">{prof.professional_name}</span>
+                      <span className="text-textMuted">{prof.professional_name || 'Desconhecido'}</span>
                    </div>
-                   <span className="text-white font-bold">{prof.total_atendimentos} atend.</span>
+                   <span className="text-white font-bold">{prof.total_atendimentos || 0} atend.</span>
                 </div>
               ))}
            </div>
@@ -208,28 +214,28 @@ export default function Finance() {
                   </tr>
                </thead>
                <tbody className="divide-y divide-white/5">
-                  {stats.by_professional.map((prof) => (
-                    <tr key={prof.professional_id} className="hover:bg-white/5 transition-all">
+                  {(stats?.by_professional || []).map((prof, idx) => (
+                    <tr key={prof.professional_id || idx} className="hover:bg-white/5 transition-all">
                        <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                              <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-xs text-primary font-bold">
-                                {prof.professional_name?.charAt(0)}
+                                {prof.professional_name?.charAt(0) || '?'}
                              </div>
-                             <span className="text-white font-medium">{prof.professional_name}</span>
+                             <span className="text-white font-medium">{prof.professional_name || 'Desconhecido'}</span>
                           </div>
                        </td>
                        <td className="px-6 py-4">
-                          <span className="px-3 py-1 bg-white/5 rounded-full text-textMuted text-xs">{prof.total_atendimentos} unidades</span>
+                          <span className="px-3 py-1 bg-white/5 rounded-full text-textMuted text-xs">{prof.total_atendimentos || 0} unidades</span>
                        </td>
                        <td className="px-6 py-4 text-textMuted font-mono">
-                          R$ {parseFloat(prof.ticket_medio).toFixed(2)}
+                          R$ {parseFloat(prof.ticket_medio || 0).toFixed(2)}
                        </td>
                        <td className="px-6 py-4 text-right">
-                          <span className="text-primary font-bold">R$ {parseFloat(prof.faturamento_total).toFixed(2)}</span>
+                          <span className="text-primary font-bold">R$ {parseFloat(prof.faturamento_total || 0).toFixed(2)}</span>
                        </td>
                     </tr>
                   ))}
-                  {stats.by_professional.length === 0 && (
+                  {(stats?.by_professional || []).length === 0 && (
                     <tr>
                        <td colSpan="4" className="px-6 py-12 text-center text-textMuted italic">
                           {loading ? 'Processando dados...' : 'Nenhum dado financeiro capturado no período.'}

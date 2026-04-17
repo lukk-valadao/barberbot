@@ -174,6 +174,51 @@ async function ensureLegacyTables() {
         );
     `);
 
+    // Gestão Agenda: Appointments (Garante colunas financeiras)
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS appointments (
+            id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            phone_id          VARCHAR(50) NOT NULL,
+            customer_name     VARCHAR(100),
+            customer_phone    VARCHAR(20),
+            customer_email    VARCHAR(100),
+            service_id        VARCHAR(50) NOT NULL,
+            service_name      VARCHAR(100) NOT NULL,
+            professional_id   VARCHAR(50) REFERENCES professionals(id) ON DELETE SET NULL,
+            professional_name VARCHAR(100),
+            appointment_date  DATE NOT NULL,
+            appointment_time  TIME NOT NULL,
+            end_time          TIME NOT NULL,
+            duration_min      INT NOT NULL,
+            status            VARCHAR(20) NOT NULL DEFAULT 'scheduled',
+            source            VARCHAR(30) NOT NULL DEFAULT 'whatsapp',
+            notes             JSONB NOT NULL DEFAULT '{}'::jsonb,
+            price             NUMERIC(10,2) DEFAULT 0.0,
+            items             JSONB NOT NULL DEFAULT '[]'::jsonb,
+            total_price       NUMERIC(10,2) DEFAULT 0.0,
+            created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    // Garante que colunas financeiras existam se a tabela já foi criada anteriormente
+    const columnsToAdd = [
+        { name: 'price', type: 'NUMERIC(10,2) DEFAULT 0.0' },
+        { name: 'items', type: "JSONB NOT NULL DEFAULT '[]'::jsonb" },
+        { name: 'total_price', type: 'NUMERIC(10,2) DEFAULT 0.0' }
+    ];
+
+    for (const col of columnsToAdd) {
+        await pool.query(`
+            DO $$ 
+            BEGIN 
+                IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='appointments' AND column_name='${col.name}') THEN
+                    ALTER TABLE appointments ADD COLUMN ${col.name} ${col.type};
+                END IF;
+            END $$;
+        `);
+    }
+
     // Migração automática de dados legados (settings JSON -> Tabelas Dedicadas)
     try {
         const profsRes = await pool.query('SELECT COUNT(*) FROM professionals');
@@ -213,7 +258,7 @@ async function ensureLegacyTables() {
         $$ LANGUAGE plpgsql;
     `);
 
-    const tables = ['professionals', 'services'];
+    const tables = ['professionals', 'services', 'appointments'];
     for (const table of tables) {
         await pool.query(`
             DO $$
@@ -534,8 +579,8 @@ app.get('/api/finance/stats', async (req, res) => {
         const statsQuery = `
             SELECT 
                 COUNT(*) as total_atendimentos,
-                SUM(total_price) as faturamento_total,
-                AVG(total_price) as ticket_medio,
+                COALESCE(SUM(total_price), 0) as faturamento_total,
+                COALESCE(AVG(total_price), 0) as ticket_medio,
                 professional_id,
                 MAX(professional_name) as professional_name
             FROM appointments
@@ -549,7 +594,7 @@ app.get('/api/finance/stats', async (req, res) => {
         const totalQuery = `
             SELECT 
                 COUNT(*) as total_atendimentos,
-                SUM(total_price) as faturamento_total
+                COALESCE(SUM(total_price), 0) as faturamento_total
             FROM appointments
             ${query}
         `;
