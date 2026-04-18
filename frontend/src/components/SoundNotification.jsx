@@ -5,6 +5,7 @@ import { API_URL } from '../api';
 const SOUNDS = {
   NEW_LEAD: 'https://cdn.pixabay.com/audio/2022/03/10/audio_c3507855b3.mp3', // Ping discreto
   HUMAN_REQUEST: 'https://cdn.pixabay.com/audio/2021/08/04/audio_0625c1539c.mp3', // Sino chamativo
+  HUMAN_MESSAGE: 'https://cdn.pixabay.com/audio/2021/08/04/audio_0625c1539c.mp3', // Mesmo sino para recados
   NEW_APPOINTMENT: 'https://cdn.pixabay.com/audio/2021/08/04/audio_bbdec396d1.mp3' // Chime sucessful
 };
 
@@ -46,7 +47,7 @@ export default function SoundNotification() {
   const handleEvent = (event) => {
     console.log('[EVENT RECEIVED]', event);
     
-    if (event.type === 'NEW_LEAD' || event.type === 'HUMAN_REQUEST' || event.type === 'NEW_APPOINTMENT') {
+    if (['NEW_LEAD', 'HUMAN_REQUEST', 'HUMAN_MESSAGE', 'NEW_APPOINTMENT'].includes(event.type)) {
       setLastEvent(event);
       if (isEnabled) {
         playSound(event.type);
@@ -103,11 +104,13 @@ export default function SoundNotification() {
             <div>
               <div className="text-xs font-bold uppercase tracking-widest opacity-70 mb-1">
                 {lastEvent.type === 'HUMAN_REQUEST' ? 'Atendente Humano 🔥' : 
+                 lastEvent.type === 'HUMAN_MESSAGE' ? 'Novo Recado Recebido! 📝' :
                  lastEvent.type === 'NEW_APPOINTMENT' ? 'Novo Agendamento! ✂️' : 'Novo Lead Captado 🚀'}
               </div>
               <div className="font-bold text-lg">{lastEvent.data.nome || lastEvent.data.cliente || 'Cliente Anônimo'}</div>
               <div className="text-sm opacity-80">
-                {lastEvent.type === 'NEW_APPOINTMENT' ? `${lastEvent.data.servico} - ${lastEvent.data.hora}` : lastEvent.data.telefone}
+                {lastEvent.type === 'NEW_APPOINTMENT' ? `${lastEvent.data.servico} - ${lastEvent.data.hora}` : 
+                 lastEvent.type === 'HUMAN_MESSAGE' ? lastEvent.data.recado : lastEvent.data.telefone}
               </div>
             </div>
             <button onClick={() => setLastEvent(null)} className="ml-auto p-1 hover:bg-white/10 rounded-lg">

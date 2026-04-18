@@ -1511,6 +1511,42 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return this._send(client, msg.from, "Não entendi sua escolha. Por favor, digite o número do barbeiro ou 'cancelar'.");
     }
 
+    // 🆕 RECADO PARA ATENDIMENTO (HUMANO OFFLINE)
+    if (estado.etapa === 'aguardando_confirmacao_recado') {
+      if (num === '1' || textoLower.includes('sim') || textoLower.includes('quero')) {
+        estado.etapa = 'aguardando_recado';
+        return this._send(client, msg.from, "Com certeza! Digite abaixo o seu recado ou dúvida e eu encaminharei em destaque para a equipe: 📝");
+      }
+      if (num === '2' || textoLower.includes('não') || textoLower.includes('nao')) {
+        estado.etapa = 'menu';
+        return this._send(client, msg.from, "Tudo bem, entendo! 😉 Se precisar de qualquer outra coisa, é só escolher uma das opções do menu.");
+      }
+      return this._send(client, msg.from, "Não entendi sua escolha. Digite *1* para deixar um recado ou *2* para voltar ao menu. 🧐");
+    }
+
+    if (estado.etapa === 'aguardando_recado') {
+      const recado = texto;
+      const protocolo = Array.from({ length: 8 }, () => Math.floor(Math.random() * 10)).join('');
+      
+      await db.saveLead({
+        nome: estado.nome,
+        telefone: msg.from,
+        tipo_fluxo: 'Recado para Atendimento',
+        protocolo,
+        recado: recado,
+        status: 'novo'
+      });
+
+      this._notifyDashboard('HUMAN_MESSAGE', {
+        nome: estado.nome,
+        telefone: msg.from,
+        recado: recado.length > 50 ? recado.substring(0, 50) + '...' : recado
+      });
+
+      estado.etapa = 'menu';
+      return this._send(client, msg.from, "Recado enviado com sucesso! 🚀 Nossa equipe verá sua mensagem em destaque e entrará em contato assim que possível. Obrigado pela paciência! 🙏");
+    }
+
     // 8. INTENÇÕES
     if (intencao) {
       if (intencao.respostas && intencao.respostas.length > 0) {
@@ -1569,13 +1605,17 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (intencao.acao === 'transferir_humano' || intencao.acao === 'solicitar_humanos') {
         const atendimento = this.configs.company?.atendimento || { online: true };
         const isOnline = atendimento.online !== false;
+        
         if (isOnline) {
           this._notifyDashboard('HUMAN_REQUEST', { nome: estado.nome, telefone: msg.from, motivo: 'Intenção NLP' });
+          const handoffMsg = atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊';
+          return this._send(client, msg.from, this._render(handoffMsg, vars));
+        } else {
+          const offlineMsg = (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕') + 
+            "\n\n*Gostaria de deixar um recado em destaque para que entremos em contato assim que possível?*\n\n1 - Sim\n2 - Não";
+          estado.etapa = 'aguardando_confirmacao_recado';
+          return this._send(client, msg.from, this._render(offlineMsg, vars));
         }
-        const handoffMsg = isOnline
-          ? (atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊')
-          : (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕');
-        return this._send(client, msg.from, this._render(handoffMsg, vars));
       }
 
       if (intencao.acao === 'mostrar_contato') {
@@ -1636,19 +1676,20 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         const atendimento = this.configs.company?.atendimento || { online: true };
         const isOnline = atendimento.online !== false;
 
-        let handoffMsg = isOnline
-          ? (atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊')
-          : (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕');
-
         if (isOnline) {
           this._notifyDashboard('HUMAN_REQUEST', {
             nome: estado.nome,
             telefone: msg.from,
             motivo: 'Menu Barbearia'
           });
+          const handoffMsg = atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊';
+          return this._send(client, msg.from, this._render(handoffMsg, vars));
+        } else {
+          const offlineMsg = (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕') + 
+            "\n\n*Gostaria de deixar um recado em destaque para que entremos em contato assim que possível?*\n\n1 - Sim\n2 - Não";
+          estado.etapa = 'aguardando_confirmacao_recado';
+          return this._send(client, msg.from, this._render(offlineMsg, vars));
         }
-
-        return this._send(client, msg.from, this._render(handoffMsg, vars));
       }
 
       if (action === 'ver_cortes' || itemMenu?.node === 'galeria') {

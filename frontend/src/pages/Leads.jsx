@@ -339,9 +339,16 @@ export default function Leads() {
                               </span>
                             </td>
                             <td className="px-6 py-4">
-                              <span className="capitalize text-textMuted text-xs font-bold bg-white/5 px-3 py-1 rounded-full tracking-wide">
-                                {lead.requests?.length || 0}
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="capitalize text-textMuted text-xs font-bold bg-white/5 px-3 py-1 rounded-full tracking-wide">
+                                  {lead.requests?.length || 0}
+                                </span>
+                                {lead.requests?.some(r => r.tipo_fluxo === 'Recado para Atendimento') && (
+                                  <span className="px-2 py-0.5 bg-red-500/20 text-red-400 border border-red-500/20 rounded text-[10px] font-bold animate-pulse">
+                                    RECADO
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-6 py-4">
                               <div className="flex justify-end items-center gap-3">
@@ -375,8 +382,8 @@ export default function Leads() {
                                     <div className="space-y-4">
                                       {lead.requests?.map((req) => (
                                         <div key={req.id} className="relative pl-6 border-l border-white/10 pb-6 last:pb-0">
-                                          <div className="absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full bg-primary shadow-lg shadow-primary/50"></div>
-                                          <div className="glass-panel p-5 rounded-2xl border border-white/5 space-y-4">
+                                          <div className={`absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full ${req.tipo_fluxo === 'Recado para Atendimento' ? 'bg-red-500 shadow-red-500/50' : 'bg-primary shadow-primary/50'} shadow-lg`}></div>
+                                          <div className={`glass-panel p-5 rounded-2xl border ${req.tipo_fluxo === 'Recado para Atendimento' ? 'border-red-500/30 bg-red-500/5 shadow-lg shadow-red-500/10' : 'border-white/5'} space-y-4`}>
                                             <div className="flex flex-wrap justify-between items-start gap-2">
                                               <div>
                                                 <div className="flex items-center gap-2 mb-1">
