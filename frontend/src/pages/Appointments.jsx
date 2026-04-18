@@ -15,6 +15,7 @@ export default function Appointments() {
   const [selectedApp, setSelectedApp] = useState(null);
   const [productForm, setProductForm] = useState({ name: '', price: '' });
   const [addingProduct, setAddingProduct] = useState(false);
+  const [products, setProducts] = useState([]);
 
   const fetchAppointments = () => {
     setLoading(true);
@@ -36,8 +37,16 @@ export default function Appointments() {
       });
   };
 
+  const fetchProducts = () => {
+    fetchWithAuth(`${API_URL}/api/products?activeOnly=true`)
+      .then(r => r.json())
+      .then(d => setProducts(d || []))
+      .catch(console.error);
+  };
+
   useEffect(() => {
     fetchAppointments();
+    fetchProducts();
   }, [filterStatus, filterProfessional, filterDates.start, filterDates.end]);
 
   const handleStatusUpdate = async (id, newStatus) => {
@@ -367,16 +376,28 @@ export default function Appointments() {
 
               <form onSubmit={handleAddProduct} className="space-y-4">
                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-textMuted uppercase tracking-wider">Nome do Produto</label>
-                    <input 
+                    <label className="text-xs font-bold text-textMuted uppercase tracking-wider">Produto</label>
+                    <select 
                       autoFocus
-                      type="text" 
                       required
-                      placeholder="Ex: Pomada Efeito Matte"
                       value={productForm.name}
-                      onChange={(e) => setProductForm({...productForm, name: e.target.value})}
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-primary/50 transition-all"
-                    />
+                      onChange={(e) => {
+                        const selectedProd = products.find(p => p.name === e.target.value);
+                        setProductForm({
+                          ...productForm, 
+                          name: e.target.value,
+                          price: selectedProd ? selectedProd.price : ''
+                        });
+                      }}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-primary/50 transition-all appearance-none cursor-pointer"
+                    >
+                      <option value="" className="bg-secondary text-white">Selecione um produto...</option>
+                      {products.map(p => (
+                        <option key={p.id} value={p.name} className="bg-secondary text-white">
+                          {p.name} (R$ {parseFloat(p.price || 0).toFixed(2)})
+                        </option>
+                      ))}
+                    </select>
                  </div>
                  <div className="space-y-2">
                     <label className="text-xs font-bold text-textMuted uppercase tracking-wider">Preço (R$)</label>
