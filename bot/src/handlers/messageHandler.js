@@ -464,14 +464,14 @@ class MessageHandler {
       return this._send(client, chatId, `Você já possui ${limitCheck.activeBookings} agendamento(s) ativo(s). Para seguir, fale com um atendente e ajuste um dos horários primeiro.`);
     }
 
-    // 👤 CHECK CUSTOMER REGISTRATION
-    const customer = await db.getCustomer(chatId);
-    if (!customer) {
-      estado.fluxo_atual = 'registro_cliente';
-      estado.passo_atual = 0;
-      estado.contexto.pos_registro_fluxo = 'agendamento';
-      return this._processCustomerRegistrationFlow(client, { from: chatId }, estado, '');
-    }
+    // 👤 CHECK CUSTOMER REGISTRATION - MOVED TO END OF FIRST APPOINTMENT
+    // const customer = await db.getCustomer(chatId);
+    // if (!customer) {
+    //   estado.fluxo_atual = 'registro_cliente';
+    //   estado.passo_atual = 0;
+    //   estado.contexto.pos_registro_fluxo = 'agendamento';
+    //   return this._processCustomerRegistrationFlow(client, { from: chatId }, estado, '');
+    // }
 
     estado.fluxo_atual = 'agendamento';
     estado.etapa = 'menu';
@@ -662,6 +662,14 @@ class MessageHandler {
     }
 
     try {
+      // 👤 VERIFICA SE É O PRIMEIRO AGENDAMENTO (REGISTRO TARDIO)
+      const customer = await db.getCustomer(msg.from);
+      if (!customer) {
+        estado.fluxo_atual = 'registro_pos_agendamento';
+        estado.passo_atual = 1; // 1: Confirmar Nome, 2: WhatsApp, 3: Senha
+        return this._processPostBookingRegistration(client, msg, estado, '');
+      }
+
       await this.bookingService.createBooking({
         userId: msg.from,
         estado,
@@ -684,7 +692,7 @@ class MessageHandler {
 
 
     this.atualizarMetrica('fluxos_concluidos');
-    const confirmedMsg = this._getMsg('flow_control.booking_confirmed', '✅ Agendamento confirmado com sucesso!\n\nServiço: {servico}\nProfissional: {profissional}\nData: {data}\nHora: {hora}');
+    const confirmedMsg = this._getMsg('flow_control.booking_confirmed', '✅ Agendamento confirmado com sucesso!\n\nServiço: {servico}\nProfissional: {profissional}\nData: {data}\nHora: {hora}\n\n💡 Você poderá consultar seus agendamentos digitando *7* no menu inicial.');
     this._clearBookingState(estado);
     estado.fluxo_atual = null;
     estado.etapa = 'pos_agendamento';
@@ -756,6 +764,101 @@ class MessageHandler {
         console.error('Erro ao registrar cliente:', err);
         return this._send(client, msg.from, '⚠️ Tive um probleminha ao salvar seu cadastro. Vamos tentar seguir direto com o agendamento.');
       }
+    }
+  }
+
+  async _processPostBookingRegistration(client, msg, estado, texto) {
+    const textoLower = this._normalizar(texto);
+    const num = this._extrairNumero(texto);
+
+    if (estado.passo_atual === 1) { // Confirmação de Nome
+      if (!texto) {
+        return this._send(client, msg.from, `Quase lá! Para finalizar seu primeiro agendamento, preciso confirmar alguns dados para seu cadastro. 💈\n\nSeu nome é *${estado.nome}*?\n\n1 - Sim, está correto\n2 - Não, quero mudar meu nome`);
+      }
+
+      if (num === '1' || textoLower === 'sim') {
+        estado.passo_atual = 2;
+        return this._send(client, msg.from, `Perfeito! Agora, por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+      } else if (num === '2' || textoLower === 'nao' || textoLower === 'não') {
+        estado.etapa_interna = 'mudando_nome';
+        return this._send(client, msg.from, `Sem problemas! Digite seu nome completo abaixo:`);
+      } else if (estado.etapa_interna === 'mudando_nome') {
+        estado.nome = texto.trim();
+        delete estado.etapa_interna;
+        estado.passo_atual = 2;
+        return this._send(client, msg.from, `Feito, *${estado.nome}*! Agora, por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+      }
+      return this._send(client, msg.from, `Por favor, responda com *1* para confirmar ou *2* para mudar.`);
+    }
+
+    if (estado.passo_atual === 2) { // WhatsApp
+      if (!this._validarTelefone(texto)) {
+        return this._send(client, msg.from, `Número inválido. 😅 Por favor, envie seu WhatsApp com DDD (apenas números):`);
+      }
+      estado.contexto.registro_whatsapp = this._extrairNumero(texto);
+      estado.passo_atual = 3;
+      return this._send(client, msg.from, `Ótimo! Para finalizar, escolha uma *senha* de acesso para sua futura área do cliente (mínimo 4 caracteres):`);
+    }
+
+    if (estado.passo_atual === 3) { // Senha
+      const password = texto.trim();
+      if (password.length < 4) {
+        return this._send(client, msg.from, 'Por favor, escolha uma senha com pelo menos 4 caracteres.');
+      }
+      return this._finalizeBookingWithRegistration(client, msg, estado, password);
+    }
+  }
+
+  async _finalizeBookingWithRegistration(client, msg, estado, password) {
+    const booking = estado.contexto.booking;
+    const services = this._getServicesList();
+    const service = services.find(item => item.id === booking.serviceId);
+    const slot = booking.slot;
+
+    try {
+      // 1. Salva o cliente
+      await db.saveCustomer({
+        phone_id: msg.from,
+        name: estado.nome,
+        password_hash: password,
+        metadata: { whatsapp_confirmado: estado.contexto.registro_whatsapp }
+      });
+
+      // 2. Cria o agendamento
+      await this.bookingService.createBooking({
+        userId: msg.from,
+        estado,
+        service,
+        slot
+      });
+
+      // 3. Notifica Dashboard
+      this._notifyDashboard('NEW_APPOINTMENT', {
+        cliente: estado.nome,
+        servico: service.name || service.nome,
+        data: slot.date,
+        hora: slot.start,
+        profissional: slot.professionalName
+      });
+
+      // 4. Mensagem final
+      this.atualizarMetrica('fluxos_concluidos');
+      const confirmedMsg = '✅ *Agendamento Confirmado e Cadastro Realizado!* 🚀\n\n' +
+        `Serviço: ${service.name || service.nome}\n` +
+        `Profissional: ${slot.professionalName}\n` +
+        `Data: ${this._formatDateLabel(slot.date)}\n` +
+        `Hora: ${slot.start}\n\n` +
+        `💡 *Dica:* Agora você tem acesso à nossa área do cliente! Você poderá consultar seus agendamentos digitando *7* no menu inicial no futuro.`;
+
+      this._clearBookingState(estado);
+      estado.fluxo_atual = null;
+      estado.etapa = 'pos_agendamento';
+
+      return this._send(client, msg.from, confirmedMsg);
+
+    } catch (err) {
+      console.error('❌ Falha ao finalizar agendamento com registro:', err.message);
+      return this._send(client, msg.from, '⚠️ Tive um problema técnico ao finalizar seu cadastro e agendamento. Por favor, fale com um atendente.');
     }
   }
 
@@ -1482,6 +1585,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           const res = await this._processBookingFlow(client, msg, estado, texto);
           if (res !== undefined) return res;
           // Se retornou undefined, significa que deu "escape" para processar como intenção global abaixo
+        } else if (estado.fluxo_atual === 'registro_pos_agendamento') {
+          return await this._processPostBookingRegistration(client, msg, estado, texto);
         } else if (estado.fluxo_atual === 'registro_cliente') {
           return await this._processCustomerRegistrationFlow(client, msg, estado, texto);
         } else {
