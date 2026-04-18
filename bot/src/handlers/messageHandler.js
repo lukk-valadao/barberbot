@@ -129,7 +129,7 @@ class MessageHandler {
 
     vars.PRECOS_CONDICOES = `Pagamento: ${vars.pagamento}\nTempo de resposta: ${vars.tempo_resposta}`;
     vars.LOCALIZACAO = `Endereço: ${vars.endereco}\nHorário: ${vars.horario_funcionamento}\nGoogle Maps: ${vars.maps}`;
-    vars.REGRAS = `1. TRATAMENTO DE PIADAS/MATH: Se o cliente fizer perguntas bobas ou piadas, responda de forma CURTA e EDUCADA.\n2. PROIBIÇÕES: É ESTRITAMENTE PROIBIDO inventar preços ou prazos.\n3. REDIRECIONAMENTO: Quando o assunto for SÉRIO (Suporte Humano ou Reclamações), peça para ele digitar "4" (ou a opção de Atendente) para falar com a equipe.`;
+    vars.REGRAS = `1. RESPOSTAS CURTAS: Responda de forma extremamente concisa, direta e objetiva. Evite textos longos ou redundantes. Mantenha a resposta em no máximo 150-200 caracteres.\n2. TRATAMENTO DE PIADAS/MATH: Se o cliente fizer perguntas bobas ou piadas, responda de forma CURTA e EDUCADA.\n3. PROIBIÇÕES: É ESTRITAMENTE PROIBIDO inventar preços ou prazos.\n4. REDIRECIONAMENTO: Quando o assunto for SÉRIO (Suporte Humano ou Reclamações), peça para ele digitar "5" (ou a opção de Atendente) para falar com a equipe.`;
 
     return vars;
   }
@@ -322,7 +322,8 @@ class MessageHandler {
 
   registrarHistorico(userId, autor, mensagem) {
     const estado = this.getEstado(userId);
-    estado.historico.push({ autor, mensagem: mensagem.substring(0, 200), timestamp: new Date().toISOString() });
+    // Aumentamos o limite para 1000 para evitar que o contexto da conversa seja cortado para a IA
+    estado.historico.push({ autor, mensagem: mensagem.substring(0, 1000), timestamp: new Date().toISOString() });
     if (estado.historico.length > 15) estado.historico = estado.historico.slice(-15);
   }
 
@@ -711,7 +712,7 @@ class MessageHandler {
         });
 
         await this._send(client, msg.from, '✅ Cadastro realizado com sucesso! Agora vamos seguir com o seu agendamento.');
-        
+
         // Redireciona de volta para o fluxo original
         const posRegistro = estado.contexto.pos_registro_fluxo;
         estado.fluxo_atual = null; // Limpa para resetar
@@ -1345,7 +1346,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if ((isHumanReq || isDuvida) && !isNumeroSimples) {
         let instrucaoExtra = '';
         if (isHumanReq) {
-          instrucaoExtra = 'O cliente expressou insatisfação, desejo de falar com humano ou registrar uma queixa. Acalme o cliente de forma muito empática e instrua-o a simplesmente DIGITALIZAR "6" (Opção 6 do Menu), informando que todas as solicitações ou reclamações devem ser feitas nessa opção para gerar um ticket que o especialista humano da empresa atenderá de forma ágil.';
+          instrucaoExtra = 'O cliente expressou insatisfação, desejo de falar com humano ou registrar uma queixa. Acalme o cliente de forma muito empática e instrua-o a simplesmente DIGITALIZAR "5" (Opção 5 do Menu), informando que todas as solicitações ou reclamações devem ser feitas nessa opção para gerar um ticket que o especialista humano da empresa atenderá de forma ágil.';
 
           // Notifica o Dashboard (Som de SINO - Alerta Humano)
           this._notifyDashboard('HUMAN_REQUEST', {
@@ -1354,7 +1355,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
             motivo: 'Palavras-chave detectadas'
           });
         } else if (isDuvida) {
-          instrucaoExtra = 'O cliente tem dúvidas sobre preços, orçamento ou prazos. NÃO FAÇA PREVISÕES NEM INVENTE FORMULÁRIOS. Explique educadamente que estes detalhes específicos são repassados de forma personalizada. Instrua-o a digitar "1" para orçamento ou "6" para suporte humano conforme o menu oficial.';
+          instrucaoExtra = 'O cliente tem dúvidas sobre preços, orçamento ou serviços. NÃO FAÇA PREVISÕES NEM INVENTE VALORES. Utilize a tabela de serviços/preços disponível no contexto se a informação solicitada estiver lá. Caso não esteja, informe que um atendente poderá fornecer os detalhes. Instrua-o a digitar "2" para ver serviços e preços ou "5" para falar com suporte humano, conforme o menu oficial.';
         }
 
         // Inteligência Pós-Contato (Opção 5)
@@ -1488,7 +1489,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       });
 
       // 🔥 PERSISTÊNCIA EM CUSTOMERS: Salva o interesse como preferência
-      db.updateCustomerPreference(msg.from, texto).catch(() => {});
+      db.updateCustomerPreference(msg.from, texto).catch(() => { });
 
       const confirmMsg = `Boa escolha! 🔥 Vamos agendar seu horário para garantir esse novo visual?`;
       await this._send(client, msg.from, confirmMsg);
