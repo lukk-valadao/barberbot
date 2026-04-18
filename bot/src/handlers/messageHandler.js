@@ -151,11 +151,30 @@ class MessageHandler {
 
   async _typing(chat, message = '') {
     try {
-      await chat.sendStateTyping();
-      const base = message.length < 15 ? 600 : 1800;
-      const variation = Math.floor(Math.random() * 600);
-      await this._delay(base + variation);
-    } catch { await this._delay(400); }
+      // Tenta acionar o status "Digitando..." no WhatsApp
+      if (chat && typeof chat.sendStateTyping === 'function') {
+        await chat.sendStateTyping();
+      }
+      
+      const len = message.length;
+      
+      // Lógica de cálculo humanizada (Fase 2):
+      // 1. Base fixa de 4.5s (Aumentado em 2s conforme pedido)
+      // 2. 25ms por caractere (simula uma velocidade de digitação razoável)
+      // 3. Variação aleatória de +/- 15% para não parecer robótico
+      let duration = 4500 + (len * 25);
+      
+      const variation = (Math.random() * 0.3) - 0.15; // flutuação de -15% a +15%
+      duration = duration * (1 + variation);
+
+      // Limites atualizados: no mínimo 5 segundos e no máximo 10 segundos
+      const finalDelay = Math.min(Math.max(duration, 5000), 10000);
+      
+      await this._delay(finalDelay);
+    } catch (e) { 
+      // Fallback seguro de 2 segundos caso falte o objeto chat ou ocorra erro
+      await this._delay(2000); 
+    }
   }
 
   async _sendGallery(client, chatId, vars) {
@@ -173,23 +192,31 @@ class MessageHandler {
       await this._send(client, chatId, "Separei alguns estilos que estão em alta 🔥\nDá uma olhada:");
 
       for (const corte of ativos) {
-        // Pequena pausa para não sobrecarregar
-        await new Promise(resolve => setTimeout(resolve, 1100));
+        // Pausa aleatória entre 5s e 9s para parecer humano escolhendo e enviando foto (Fase 3)
+        const imageDelay = 5000 + Math.floor(Math.random() * 4000);
+        await new Promise(resolve => setTimeout(resolve, imageDelay));
 
         const pathImg = path.join(__dirname, '../../assets/cortes', path.basename(corte.imagem_url));
 
         if (await fs.pathExists(pathImg)) {
           const media = MessageMedia.fromFilePath(pathImg);
           const caption = `✂️ *${corte.nome}*\n${corte.descricao || ''}`;
+          
+          // Abre o status de digitando logo antes de enviar a foto com a legenda
+          try {
+            const chat = await client.getChatById(chatId);
+            await chat.sendStateTyping();
+          } catch (e) {}
+          
           await client.sendMessage(chatId, media, { caption });
         } else {
           console.warn(`[GALLERY] Arquivo não encontrado: ${pathImg}`);
-          // Fallback se imagem sumir: manda só o texto
           await this._send(client, chatId, `✂️ *${corte.nome}*\n${corte.descricao || ''}`);
         }
       }
 
-      await new Promise(resolve => setTimeout(resolve, 800));
+      // Pausa final de 3s para o bot "pensar" antes de encerrar o fluxo da galeria
+      await new Promise(resolve => setTimeout(resolve, 3000));
 
       const aiEnabled = this.configs.ai?.enabled;
       let fallbackMsg = 'Curtiu algum? 😏\n\nMe fala qual você gostou que eu já te ajudo a agendar 👇';
@@ -1265,6 +1292,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
   }
 
   async _processInternal(msg, client) {
+    // 🧠 DELAY DE "PENSAMENTO" (Fase 2): 
+    // Aguarda entre 5 e 10 segundos de silêncio antes de processar qualquer resposta.
+    await this._delay(Math.floor(Math.random() * 5000) + 5000);
+
     // 🔥 RECARREGAMENTO DINÂMICO DE CONFIGURAÇÕES (a cada 5 minutos)
     const agora = Date.now();
     if (!this.ultimorecarregamento || agora - this.ultimorecarregamento > 5 * 60 * 1000) {
