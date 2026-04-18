@@ -25,8 +25,26 @@ export default function Database() {
   const [primaryKeys, setPrimaryKeys] = useState([]);
   const [data, setData] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
-  
   const [loading, setLoading] = useState(false);
+
+  const handleToggleBoolean = async (row, column, currentVal) => {
+    try {
+      const pkCol = primaryKeys[0];
+      if (!pkCol) return;
+      
+      const res = await fetchWithAuth(`${API_URL}/api/db/tables/${selectedTable}/rows/${pkCol}/${row[pkCol]}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...row, [column]: !currentVal })
+      });
+
+      if (res.ok) {
+        fetchData();
+      }
+    } catch (err) {
+      console.error('Erro ao alternar booleano:', err);
+    }
+  };
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -64,9 +82,25 @@ export default function Database() {
   const fetchSchema = async () => {
     try {
       const res = await fetchWithAuth(`${API_URL}/api/db/tables/${selectedTable}/columns`);
-      const schema = await res.json();
-      setColumns(schema.columns);
-      setPrimaryKeys(schema.primaryKeys);
+      if (res.ok) {
+        const data = await res.json();
+        const cols = data.columns || [];
+        
+        // Prioritizar colunas chave para facilitar visualização
+        const priorityCols = ['name', 'nome', 'show_in_bot', 'active', 'ativo'];
+        const sortedCols = [...cols].sort((a, b) => {
+          const aIndex = priorityCols.indexOf(a.column_name);
+          const bIndex = priorityCols.indexOf(b.column_name);
+          
+          if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+          if (aIndex !== -1) return -1;
+          if (bIndex !== -1) return 1;
+          return 0;
+        });
+
+        setColumns(sortedCols);
+        setPrimaryKeys(data.primaryKeys || []);
+      }
     } catch (err) {
       showStatus('error', 'Falha ao buscar esquema da tabela.');
     }
@@ -194,10 +228,23 @@ export default function Database() {
     setFormData(prev => ({ ...prev, [colName]: finalValue }));
   };
 
-  const renderValue = (val) => {
-    if (val === null) return <span className="text-gray-600 italic">null</span>;
-    if (typeof val === 'object') return <code className="text-[10px] bg-white/5 p-1 rounded whitespace-pre-wrap">{JSON.stringify(val, null, 2)}</code>;
-    if (typeof val === 'boolean') return val ? <span className="text-emerald-400">true</span> : <span className="text-red-400">false</span>;
+  const renderValue = (val, col = null, row = null) => {
+    if (val === null && (!col || col.data_type !== 'boolean')) return <span className="text-gray-600 italic">null</span>;
+    if (typeof val === 'object' && val !== null) return <code className="text-[10px] bg-white/5 p-1 rounded whitespace-pre-wrap">{JSON.stringify(val, null, 2)}</code>;
+    if (typeof val === 'boolean' || (col && col.data_type === 'boolean')) {
+      const isTrue = val === true;
+      return (
+        <div 
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleBoolean(row, col.column_name, isTrue);
+          }}
+          className={`w-10 h-5 rounded-full relative transition-all duration-300 cursor-pointer ${isTrue ? 'bg-primary' : 'bg-white/10'}`}
+        >
+          <div className={`absolute top-1 w-3 h-3 rounded-full bg-white transition-all duration-300 ${isTrue ? 'left-6' : 'left-1'}`} />
+        </div>
+      );
+    }
     return String(val);
   };
 
@@ -293,7 +340,7 @@ export default function Database() {
                     <tr key={idx} className="hover:bg-white/5 transition-all">
                       {columns.map(col => (
                         <td key={col.column_name} className="px-6 py-4 max-w-[200px] truncate">
-                          {renderValue(row[col.column_name])}
+                          {renderValue(row[col.column_name], col, row)}
                         </td>
                       ))}
                       <td className="px-6 py-4">
@@ -403,14 +450,21 @@ export default function Database() {
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-primary/50 transition-all resize-none"
                         />
                       ) : type === 'boolean' ? (
-                        <select
-                          value={String(val)}
-                          onChange={(e) => handleInputChange(col.column_name, e.target.value === 'true', type)}
-                          className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-primary/50 transition-all"
+                        <div 
+                          onClick={() => handleInputChange(col.column_name, !val, type)}
+                          className={`flex items-center gap-3 p-4 rounded-xl border transition-all cursor-pointer ${
+                            val ? 'bg-primary/10 border-primary/40 text-primary' : 'bg-white/5 border-white/10 text-textMuted'
+                          }`}
                         >
-                          <option value="true">True</option>
-                          <option value="false">False</option>
-                        </select>
+                          <div className={`w-5 h-5 rounded border flex items-center justify-center transition-all ${
+                            val ? 'bg-primary border-primary' : 'bg-white/10 border-white/20'
+                          }`}>
+                            {val && <CheckCircle2 className="w-3.5 h-3.5 text-secondary" />}
+                          </div>
+                          <span className="text-sm font-bold uppercase tracking-wider">
+                            {val ? 'Ativado (Aparece no Bot)' : 'Desativado (Oculto no Bot)'}
+                          </span>
+                        </div>
                       ) : (
                         <input
                           type={type.includes('int') || type.includes('num') ? 'number' : 'text'}

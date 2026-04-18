@@ -211,6 +211,20 @@ class DatabaseService {
         }
     }
 
+    async getProducts(activeOnly = true) {
+        try {
+            // Aliasing selling_price -> price para compatibilidade com o bot
+            const query = activeOnly
+                ? 'SELECT *, selling_price as price FROM products WHERE active = true AND show_in_bot = true AND stock_quantity > 0 ORDER BY name ASC'
+                : 'SELECT *, selling_price as price FROM products ORDER BY name ASC';
+            const result = await this.pool.query(query);
+            return result.rows;
+        } catch (error) {
+            console.error('Erro ao obter produtos do DB:', error.message);
+            return [];
+        }
+    }
+
     async getAppointmentsByDateRange(dateFrom, dateTo, { professionalId = null, statuses = ['scheduled', 'confirmed'] } = {}) {
         try {
             const params = [dateFrom, dateTo, statuses];

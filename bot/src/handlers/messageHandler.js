@@ -1547,6 +1547,62 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return this._send(client, msg.from, "Recado enviado com sucesso! 🚀 Nossa equipe verá sua mensagem em destaque e entrará em contato assim que possível. Obrigado pela paciência! 🙏");
     }
 
+    // 🆕 SUBMENU DE VENDAS (OPÇÃO 2)
+    if (estado.etapa === 'aguardando_vendas_submenu') {
+      if (num === '1') {
+        estado.etapa = 'aguardando_retorno_vendas';
+        return this.handleServicos(client, msg.from);
+      }
+      if (num === '2') {
+        estado.etapa = 'aguardando_escolha_produto';
+        return this.handleProdutos(client, msg.from);
+      }
+      if (num === '3') {
+        estado.etapa = 'aguardando_retorno_vendas';
+        return this.handlePromocoes(client, msg.from);
+      }
+      if (num === '0') {
+        estado.etapa = 'menu';
+        return this._enviarMenu(client, msg.from, estado);
+      }
+      return this._send(client, msg.from, "Não entendi sua escolha. Digite 1 para Serviços, 2 para Produtos, 3 para Promoções ou 0 para voltar. 🧐");
+    }
+
+    if (estado.etapa === 'aguardando_retorno_vendas') {
+      if (num === '0') {
+        estado.etapa = 'aguardando_vendas_submenu';
+        return this.handleSubmenuVendas(client, msg.from);
+      }
+      estado.etapa = 'aguardando_vendas_submenu';
+      return this.handleSubmenuVendas(client, msg.from);
+    }
+
+    if (estado.etapa === 'aguardando_escolha_produto') {
+      if (num === '0') {
+        estado.etapa = 'aguardando_vendas_submenu';
+        return this.handleSubmenuVendas(client, msg.from);
+      }
+      const products = this._getProductsList();
+      const idx = Number(num) - 1;
+      if (products[idx]) {
+        estado.etapa = 'aguardando_retorno_produto';
+        return this.handleDetalheProduto(client, msg.from, idx);
+      }
+      return this._send(client, msg.from, "Produto não encontrado. Digite o número correspondente ou 0 para voltar. 🛍️");
+    }
+
+    if (estado.etapa === 'aguardando_retorno_produto') {
+      if (texto.trim() === '00') {
+        this._resetState(estado, 'menu', true);
+        return this._enviarMenu(client, msg.from, estado);
+      }
+      if (num === '0') {
+        estado.etapa = 'aguardando_escolha_produto';
+        return this.handleProdutos(client, msg.from);
+      }
+      return this._send(client, msg.from, "Digite *0* para voltar à lista ou *00* para o menu inicial. 🔙");
+    }
+
     // 8. INTENÇÕES
     if (intencao) {
       if (intencao.respostas && intencao.respostas.length > 0) {
@@ -1641,6 +1697,12 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       // Busca a configuração da opção no menu
       const itemMenu = (this.configs.menu?.principal || []).find(i => String(i.id) === String(num));
       const action = itemMenu?.acao;
+
+      // 🔥 INTERCEPTOR DE SUBMENU VENDAS (OPÇÃO 2)
+      if (num === '2' || action === 'mostrar_valores' || itemMenu?.node === 'servicos') {
+        estado.etapa = 'aguardando_vendas_submenu';
+        return this.handleSubmenuVendas(client, msg.from);
+      }
       const infoOnlyActions = ['mostrar_como_funciona', 'mostrar_valores', 'mostrar_contato', 'nenhuma', 'exibir_informativo'];
 
       // Se houver uma resposta configurada no Dashboard (Menu Digital), ela é a PRIORIDADE
@@ -1801,6 +1863,53 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     msg += `📍 *Endereço*\n${emp.endereco_completo || emp.endereco || '-'}\n\n`;
     msg += `💳 *Pagamento*\n${(emp.formas_pagamento || []).join(', ') || 'A combinar'}`;
 
+    return this._send(client, chatId, msg);
+  }
+
+  _getProductsList() {
+    return this.configs.products?.lista || [];
+  }
+
+  handleSubmenuVendas(client, chatId) {
+    const msg = `Como posso te ajudar hoje? 😊\n\n` +
+      `1️⃣ Ver Serviços e Preços ✂️\n` +
+      `2️⃣ Ver Nossos Produtos 🛍️\n` +
+      `3️⃣ Promoções da Semana 🔥\n\n` +
+      `0️⃣ Voltar ao Início`;
+    return this._send(client, chatId, msg);
+  }
+
+  handleProdutos(client, chatId) {
+    const products = this._getProductsList();
+    if (products.length === 0) {
+      return this._send(client, chatId, "No momento não temos produtos disponíveis aqui no WhatsApp. 🛠️\n\n0 - Voltar");
+    }
+    const msg = `🛍️ *Nossos Produtos*\n` +
+      `_Escolha um número para ver detalhes:_\n\n` +
+      products.map((p, i) => `${i + 1} - *${p.name}* - R$ ${Number(p.price).toFixed(2)}`).join('\n') +
+      `\n\n0 - Voltar`;
+    return this._send(client, chatId, msg);
+  }
+
+  handlePromocoes(client, chatId) {
+    const menu = this.configs.menu?.principal || [];
+    const promoItem = menu.find(i => i.node === 'promocoes');
+    const msgPromos = promoItem?.resposta || "No momento não temos novas promoções, mas fique de olho por aqui! 😉";
+    return this._send(client, chatId, msgPromos + "\n\n0 - Voltar");
+  }
+
+  handleDetalheProduto(client, chatId, index) {
+    const products = this._getProductsList();
+    const product = products[index];
+    if (!product) return this.handleProdutos(client, chatId);
+
+    const desc = product.description || 'Sem descrição disponível';
+    const limitedDesc = desc.length > 300 ? desc.substring(0, 300) + '...' : desc;
+
+    const msg = `📦 *${product.name}*\n` +
+      `💰 Preço: R$ ${Number(product.price).toFixed(2)}\n\n` +
+      `📝 *Descrição:*\n${limitedDesc}\n\n` +
+      `0 - Voltar para lista\n00 - Menu Inicial`;
     return this._send(client, chatId, msg);
   }
 }

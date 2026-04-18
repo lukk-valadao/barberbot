@@ -182,6 +182,7 @@ async function ensureLegacyTables() {
             description   TEXT,
             price         NUMERIC(10,2) DEFAULT 0.0,
             stock         INT DEFAULT 0,
+            show_in_bot   BOOLEAN DEFAULT false,
             active        BOOLEAN DEFAULT true,
             metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
             created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -897,45 +898,42 @@ app.delete('/api/services/:id', async (req, res) => {
 // === ROUTES FOR PRODUCTS ===
 app.get('/api/products', async (req, res) => {
     try {
-        const { activeOnly } = req.query;
-        let query = 'SELECT id, name, description, selling_price as price, stock_quantity as stock, active, metadata FROM products';
-        if (activeOnly === 'true') query += ' WHERE active = true';
-        query += ' ORDER BY name ASC';
-        const result = await pool.query(query);
+        const result = await pool.query('SELECT *, selling_price as price, stock_quantity as stock FROM products ORDER BY name ASC');
         res.json(result.rows);
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ error: 'Failed to fetch products' });
+        res.status(500).json({ error: 'Failed to fetch products.' });
     }
 });
 
 app.post('/api/products', async (req, res) => {
-    const { name, description, price, stock, active, metadata } = req.body;
-    if (!name) return res.status(400).json({ error: 'Name is required' });
+    const { name, description, selling_price, price, stock_quantity, stock, show_in_bot, active, metadata } = req.body;
     try {
+        const finalPrice = selling_price !== undefined ? selling_price : (price || 0);
+        const finalStock = stock_quantity !== undefined ? stock_quantity : (stock || 0);
         const result = await pool.query(
-            'INSERT INTO products (name, description, selling_price, stock_quantity, active, metadata) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, description, selling_price as price, stock_quantity as stock, active, metadata',
-            [name, description, price || 0, stock || 0, active !== false, JSON.stringify(metadata || {})]
+            'INSERT INTO products (name, description, selling_price, stock_quantity, show_in_bot, active, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *, selling_price as price, stock_quantity as stock',
+            [name, description, finalPrice, finalStock, show_in_bot || false, active !== false, JSON.stringify(metadata || {})]
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ error: 'Failed to create product' });
+        res.status(500).json({ error: 'Failed to create product.' });
     }
 });
 
 app.put('/api/products/:id', async (req, res) => {
-    const { name, description, price, stock, active, metadata } = req.body;
+    const { id } = req.params;
+    const { name, description, selling_price, price, stock_quantity, stock, show_in_bot, active, metadata } = req.body;
     try {
+        const finalPrice = selling_price !== undefined ? selling_price : price;
+        const finalStock = stock_quantity !== undefined ? stock_quantity : stock;
         const result = await pool.query(
-            'UPDATE products SET name = $1, description = $2, selling_price = $3, stock_quantity = $4, active = $5, metadata = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING id, name, description, selling_price as price, stock_quantity as stock, active, metadata',
-            [name, description, price, stock, active, JSON.stringify(metadata || {}), req.params.id]
+            'UPDATE products SET name = $1, description = $2, selling_price = $3, stock_quantity = $4, show_in_bot = $5, active = $6, metadata = $7, updated_at = CURRENT_TIMESTAMP WHERE id = $8 RETURNING *, selling_price as price, stock_quantity as stock',
+            [name, description, finalPrice, finalStock, show_in_bot, active, JSON.stringify(metadata), id]
         );
-        if (result.rowCount === 0) return res.status(404).json({ error: 'Product not found' });
+        if (result.rows.length === 0) return res.status(404).json({ error: 'Product not found.' });
         res.json(result.rows[0]);
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ error: 'Failed to update product' });
+        res.status(500).json({ error: 'Failed to update product.' });
     }
 });
 
@@ -1285,6 +1283,7 @@ app.post('/api/system/control', async (req, res) => {
 });
 
 // === ROUTES FOR EXPORT RECIPIENTS ===
+
 app.get('/api/export-recipients', async (req, res) => {
     try {
         const result = await pool.query('SELECT * FROM export_recipients ORDER BY criado_em ASC');

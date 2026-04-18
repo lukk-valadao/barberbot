@@ -429,16 +429,29 @@ const ProductModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
             />
           </div>
         </div>
-        <div className="md:col-span-2 space-y-2 pt-4">
-          <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status de Venda</label>
-          <button
-            type="button"
-            onClick={() => setForm({ ...form, active: !form.active })}
-            className={`w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
-          >
-            {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
-            {form.active ? 'Ativo para Venda' : 'Indisponível / Fora de Estoque'}
-          </button>
+        <div className="md:col-span-2 grid grid-cols-2 gap-4 pt-4">
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Status de Venda</label>
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, active: !form.active })}
+              className={`w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${form.active ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/20 text-red-400 border border-red-500/20'}`}
+            >
+              {form.active ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+              {form.active ? 'Ativo' : 'Inativo'}
+            </button>
+          </div>
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-violet-400 uppercase tracking-widest px-1">Exibir no WhatsApp</label>
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, show_in_bot: !form.show_in_bot })}
+              className={`w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${form.show_in_bot ? 'bg-violet-500/20 text-violet-400 border border-violet-500/20' : 'bg-white/5 text-textMuted border border-white/10'}`}
+            >
+              {form.show_in_bot ? <Smartphone className="w-4 h-4" /> : <X className="w-4 h-4" />}
+              {form.show_in_bot ? 'No Bot' : 'Oculto'}
+            </button>
+          </div>
         </div>
       </div>
     </Modal>
@@ -1115,7 +1128,7 @@ export default function Settings() {
   const handleOpenProductModal = useCallback((product = null) => {
     setEditingItem(product);
     setProductForm(product ? JSON.parse(JSON.stringify(product)) : {
-      name: '', description: '', price: 0, stock: 0, active: true
+      name: '', description: '', price: 0, stock: 0, active: true, show_in_bot: false
     });
     setShowProductModal(true);
   }, []);
@@ -1154,6 +1167,27 @@ export default function Settings() {
     }
     setIsGestaoLoading(false);
   }, [productForm, editingItem, fetchProducts]);
+
+  const handleToggleBotVisibility = useCallback(async (product) => {
+    setIsGestaoLoading(true);
+    try {
+      const newVal = !product.show_in_bot;
+      const res = await fetchWithAuth(`${API_URL}/api/products/${product.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...product, show_in_bot: newVal })
+      });
+
+      if (res.ok) {
+        fetchProducts();
+        setSystemMessage({ type: 'success', text: newVal ? 'Produto visível no Zap!' : 'Produto oculto no Zap' });
+      }
+    } catch (e) {
+      console.error(e);
+      setSystemMessage({ type: 'error', text: 'Erro ao alternar visibilidade' });
+    }
+    setIsGestaoLoading(false);
+  }, [fetchProducts]);
 
   const handleSaveService = useCallback(async () => {
     if (!serviceForm) return;
@@ -2224,12 +2258,14 @@ export default function Settings() {
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {products.map(p => (
                         <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-white/5 hover:border-amber-500/20 transition-all group relative">
-                          <div className="flex justify-between items-start mb-4">
+                          <div className="flex justify-between items-start mb-4 pr-16 text-left">
                             <div className="space-y-1">
-                              <h4 className="text-white font-bold">{p.name}</h4>
-                              <p className="text-[10px] text-textMuted uppercase font-black tracking-widest italic">{p.description || 'Sem descrição'}</p>
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-white font-bold">{p.name}</h4>
+                                {p.show_in_bot && <span className="text-[8px] bg-violet-500/20 text-violet-300 px-1.5 py-0.5 rounded-full border border-violet-500/30 flex items-center gap-1 font-black uppercase"><Smartphone className="w-2 h-2" /> Bot</span>}
+                              </div>
+                              <p className="text-[10px] text-textMuted uppercase font-black tracking-widest italic leading-tight">{p.description || 'Sem descrição'}</p>
                             </div>
-                            <div className={`w-2 h-2 rounded-full ${p.active ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' : 'bg-red-500 shadow-[0_0_10px_#ef4444]'}`} />
                           </div>
 
                           <div className="flex justify-between items-end mt-8 pt-4 border-t border-white/5">
@@ -2243,9 +2279,21 @@ export default function Settings() {
                             </div>
                           </div>
 
-                          <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button onClick={() => handleOpenProductModal(p)} className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-all"><Sliders className="w-4 h-4 text-primary" /></button>
-                            <button onClick={() => handleDeleteItem('product', p.id)} className="p-2 bg-white/5 hover:bg-red-500/10 rounded-lg transition-all group/del"><Trash2 className="w-4 h-4 text-textMuted group-hover/del:text-red-400" /></button>
+                          <div className="absolute top-6 right-6 flex items-center gap-3">
+                            <div className="flex flex-col items-end gap-1">
+                              <span className="text-[7px] font-black uppercase tracking-tighter text-textMuted">No Bot</span>
+                              <button 
+                                onClick={() => handleToggleBotVisibility(p)}
+                                className={`w-8 h-4 rounded-full relative transition-all duration-300 shrink-0 ${p.show_in_bot ? 'bg-violet-500 shadow-[0_0_8px_rgba(139,92,246,0.4)]' : 'bg-white/10'}`}
+                              >
+                                <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all duration-300 ${p.show_in_bot ? 'left-4.5' : 'left-0.5'}`} style={{ left: p.show_in_bot ? '18px' : '2px' }} />
+                              </button>
+                            </div>
+                            
+                            <div className="flex gap-2 opacity-0 group-hover:opacity-100 translate-x-4 group-hover:translate-x-0 transition-all duration-300">
+                              <button onClick={() => handleOpenProductModal(p)} className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-all border border-white/5"><Sliders className="w-4 h-4 text-primary" /></button>
+                              <button onClick={() => handleDeleteItem('product', p.id)} className="p-2 bg-white/5 hover:bg-red-500/10 rounded-lg transition-all border border-white/5 group/del"><Trash2 className="w-4 h-4 text-textMuted group-hover/del:text-red-400" /></button>
+                            </div>
                           </div>
                         </div>
                       ))}

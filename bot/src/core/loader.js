@@ -58,14 +58,18 @@ class ConfigLoader {
       try {
         const dynamicServices = await db.getServices(true);
         const dynamicStaff = await db.getProfessionals(true);
+        const dynamicProducts = await db.getProducts(true);
 
         if (!merged.services) merged.services = {};
         merged.services.lista = dynamicServices;
 
+        if (!merged.products) merged.products = {};
+        merged.products.lista = dynamicProducts;
+
         if (!merged.company) merged.company = {};
         merged.company.staff = dynamicStaff;
         
-        console.log(`✅ Sincronizados ${dynamicServices.length} serviços e ${dynamicStaff.length} profissionais do Dashboard.`);
+        console.log(`✅ Sincronizados ${dynamicServices.length} serviços, ${dynamicProducts.length} produtos e ${dynamicStaff.length} profissionais do Dashboard.`);
       } catch (err) {
         console.warn('⚠️ Falha ao sincronizar dados dinâmicos do dashboard, usando fallback estático:', err.message);
       }
