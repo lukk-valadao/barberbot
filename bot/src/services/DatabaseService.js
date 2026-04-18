@@ -407,6 +407,70 @@ class DatabaseService {
             console.error('[FallbackLog] Erro ao registrar:', error.message);
         }
     }
+
+    async getUserActiveAppointments(phoneId) {
+        try {
+            const query = `
+                SELECT * FROM appointments 
+                WHERE phone_id = $1 
+                  AND status IN ('scheduled', 'confirmed') 
+                  AND appointment_date >= CURRENT_DATE 
+                ORDER BY appointment_date ASC, appointment_time ASC
+            `;
+            const result = await this.pool.query(query, [phoneId]);
+            return result.rows;
+        } catch (error) {
+            console.error('Erro ao obter agendamentos ativos do cliente:', error.message);
+            return [];
+        }
+    }
+
+    async updateCustomerData(phoneId, data) {
+        const { name, email, password_hash, new_phone_id } = data;
+        let query = 'UPDATE customers SET updated_at = CURRENT_TIMESTAMP';
+        const values = [phoneId];
+        let count = 2;
+
+        if (name) {
+            query += `, name = $${count++}`;
+            values.push(name);
+        }
+        if (email) {
+            query += `, email = $${count++}`;
+            values.push(email);
+        }
+        if (password_hash) {
+            query += `, password_hash = $${count++}`;
+            values.push(password_hash);
+        }
+        
+        // Se o telefone mudar, precisamos ter cuidado pois ele é a PK
+        if (new_phone_id) {
+            query += `, phone_id = $${count++}`;
+            values.push(new_phone_id);
+        }
+
+        query += ' WHERE phone_id = $1 RETURNING *';
+
+        try {
+            const result = await this.pool.query(query, values);
+            return result.rows[0];
+        } catch (error) {
+            console.error('Erro ao atualizar dados do cliente:', error.message);
+            throw error;
+        }
+    }
+
+    async cancelAppointment(appointmentId) {
+        try {
+            const query = "UPDATE appointments SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *";
+            const result = await this.pool.query(query, [appointmentId]);
+            return result.rows[0];
+        } catch (error) {
+            console.error('Erro ao cancelar agendamento:', error.message);
+            throw error;
+        }
+    }
 }
 
 module.exports = new DatabaseService();
