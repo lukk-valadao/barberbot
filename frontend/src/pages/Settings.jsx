@@ -2107,11 +2107,11 @@ export default function Settings() {
                 <h3 className="text-2xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
                   <Briefcase className="w-7 h-7 text-primary" /> Gestão da Unidade
                 </h3>
-                <p className="text-textMuted text-sm mt-1">Gerencie sua equipe, catálogo de serviços e base de clientes.</p>
+                <p className="text-textMuted text-sm mt-1">Gerencie sua equipe, serviços profissionais e produtos de revenda.</p>
               </div>
 
                 <button onClick={() => setGestaoSubTab('equipe')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'equipe' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Equipe</button>
-                <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Catálogo</button>
+                <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Serviços</button>
                 <button onClick={() => setGestaoSubTab('produtos')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'produtos' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Produtos</button>
                 <button onClick={() => setGestaoSubTab('usuarios')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'usuarios' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Usuários</button>
             </header>
@@ -2171,7 +2171,7 @@ export default function Settings() {
                   </div>
                 )}
 
-                {/* MÓDULO: CATÁLOGO (SERVIÇOS) */}
+                {/* MÓDULO: SERVIÇOS PROFISSIONAIS */}
                 {gestaoSubTab === 'catalogo' && (
                   <div className="grid grid-cols-1 gap-4">
                     {dbServices.map(s => (
@@ -2313,7 +2313,7 @@ export default function Settings() {
                         <h5 className="text-white font-bold text-sm">Níveis de Permissão</h5>
                         <p className="text-xs text-textMuted mt-1 leading-relaxed">
                           **Superadmin:** Controle total (Dono do estabelecimento). <br/>
-                          **Admin:** Gestão operacional, edição de catálogo e equipe. <br/>
+                          **Admin:** Gestão operacional, edição de serviços, produtos e equipe. <br/>
                           **Profissional:** Consultas e alterações apenas na própria agenda.
                         </p>
                       </div>
