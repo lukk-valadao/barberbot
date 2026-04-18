@@ -577,7 +577,7 @@ app.post('/api/appointments/:id/items', async (req, res) => {
 
         // 3. Calcula o novo total
         const extrasTotal = updatedItems.reduce((acc, item) => acc + (parseFloat(item.price) || 0), 0);
-        const newTotalPrice = basePrice + extrasTotal;
+        const newTotalPrice = Math.max(0, basePrice + extrasTotal);
 
         // 4. Salva de volta
         const updateRes = await pool.query(

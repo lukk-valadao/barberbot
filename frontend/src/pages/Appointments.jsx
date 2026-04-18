@@ -17,6 +17,11 @@ export default function Appointments() {
   const [addingProduct, setAddingProduct] = useState(false);
   const [products, setProducts] = useState([]);
 
+  // Modal de Desconto
+  const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
+  const [discountForm, setDiscountForm] = useState({ description: '', value: '' });
+  const [applyingDiscount, setApplyingDiscount] = useState(false);
+
   const fetchAppointments = () => {
     setLoading(true);
     const params = new URLSearchParams();
@@ -85,6 +90,33 @@ export default function Appointments() {
       console.error(e);
     } finally {
       setAddingProduct(false);
+    }
+  };
+
+  const handleApplyDiscount = async (e) => {
+    e.preventDefault();
+    if (!discountForm.description || !discountForm.value) return;
+    
+    setApplyingDiscount(true);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/appointments/${selectedApp.id}/items`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          name: `Desconto: ${discountForm.description}`, 
+          price: -Math.abs(parseFloat(discountForm.value)) 
+        })
+      });
+      if (res.ok) {
+        const updatedApp = await res.json();
+        setAppointments(prev => prev.map(a => a.id === updatedApp.id ? updatedApp : a));
+        setIsDiscountModalOpen(false);
+        setDiscountForm({ description: '', value: '' });
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setApplyingDiscount(false);
     }
   };
 
@@ -287,12 +319,20 @@ export default function Appointments() {
                              <div className="space-y-4">
                                 <div className="flex items-center justify-between">
                                    <h4 className="text-xs font-bold text-primary uppercase tracking-widest">Ticket / Adicionais</h4>
-                                   <button 
-                                     onClick={(e) => { e.stopPropagation(); setSelectedApp(app); setIsProductModalOpen(true); }}
-                                     className="p-1.5 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 transition-all flex items-center gap-1.5 text-[10px] font-bold"
-                                   >
-                                      <Plus className="w-3.5 h-3.5" /> Adicionar Produto
-                                   </button>
+                                    <div className="flex gap-2">
+                                       <button 
+                                         onClick={(e) => { e.stopPropagation(); setSelectedApp(app); setIsDiscountModalOpen(true); }}
+                                         className="p-1.5 bg-orange-500/20 text-orange-400 rounded-lg hover:bg-orange-500/30 transition-all flex items-center gap-1.5 text-[10px] font-bold border border-orange-500/20"
+                                       >
+                                          <XCircle className="w-3.5 h-3.5" /> Desconto
+                                       </button>
+                                       <button 
+                                         onClick={(e) => { e.stopPropagation(); setSelectedApp(app); setIsProductModalOpen(true); }}
+                                         className="p-1.5 bg-primary/20 text-primary rounded-lg hover:bg-primary/30 transition-all flex items-center gap-1.5 text-[10px] font-bold"
+                                       >
+                                          <Plus className="w-3.5 h-3.5" /> Acrescentar Item
+                                       </button>
+                                    </div>
                                 </div>
                                 <div className="space-y-2 max-h-[150px] overflow-y-auto">
                                    <div className="flex justify-between items-center bg-white/5 p-2 rounded-lg border border-white/5">
@@ -426,6 +466,67 @@ export default function Appointments() {
                       className="flex-1 px-6 py-3 bg-primary text-secondary rounded-xl font-bold shadow-lg shadow-primary/20 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-50"
                     >
                       {addingProduct ? 'Adicionando...' : 'Confirmar'}
+                    </button>
+                 </div>
+              </form>
+           </div>
+        </div>
+      )}
+
+      {/* MODAL APLICAR DESCONTO */}
+      {isDiscountModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-300">
+           <div className="glass-panel w-full max-w-md p-8 rounded-3xl border border-white/10 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200">
+              <div className="flex items-center gap-3">
+                 <div className="w-12 h-12 bg-orange-500/20 rounded-2xl flex items-center justify-center">
+                    <XCircle className="w-6 h-6 text-orange-400" />
+                 </div>
+                 <div>
+                    <h3 className="text-xl font-bold text-white">Aplicar Desconto</h3>
+                    <p className="text-xs text-orange-400 uppercase tracking-widest font-bold">Redução de valor no ticket</p>
+                 </div>
+              </div>
+
+              <form onSubmit={handleApplyDiscount} className="space-y-4">
+                 <div className="space-y-2">
+                    <label className="text-xs font-bold text-textMuted uppercase tracking-wider">Descrição do Desconto</label>
+                    <input 
+                      autoFocus
+                      type="text" 
+                      required
+                      placeholder="Ex: Cliente Especial / Cortesia"
+                      value={discountForm.description}
+                      onChange={(e) => setDiscountForm({...discountForm, description: e.target.value})}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500/50 transition-all"
+                    />
+                 </div>
+                 <div className="space-y-2">
+                    <label className="text-xs font-bold text-textMuted uppercase tracking-wider">Valor do Desconto (R$)</label>
+                    <input 
+                      type="number" 
+                      step="0.01" 
+                      required
+                      placeholder="0.00"
+                      value={discountForm.value}
+                      onChange={(e) => setDiscountForm({...discountForm, value: e.target.value})}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500/50 transition-all font-mono"
+                    />
+                 </div>
+
+                 <div className="flex gap-3 pt-4">
+                    <button 
+                      type="button"
+                      onClick={() => setIsDiscountModalOpen(false)}
+                      className="flex-1 px-6 py-3 bg-white/5 text-white rounded-xl font-bold border border-white/5 hover:bg-white/10 transition-all"
+                    >
+                      Cancelar
+                    </button>
+                    <button 
+                      type="submit"
+                      disabled={applyingDiscount}
+                      className="flex-1 px-6 py-3 bg-orange-500 text-white rounded-xl font-bold shadow-lg shadow-orange-500/20 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {applyingDiscount ? 'Aplicando...' : 'Aplicar'}
                     </button>
                  </div>
               </form>
