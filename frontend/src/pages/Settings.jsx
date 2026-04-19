@@ -490,7 +490,7 @@ const UserModal = memo(({ show, onClose, onSave, editingItem, form, setForm, pro
               placeholder="email@empresa.com"
             />
           </div>
-          {!editingItem && (
+          {!editingItem && form.role !== 'professional' && (
             <div className="space-y-2">
               <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Senha Inicial</label>
               <input
@@ -2201,18 +2201,22 @@ export default function Settings() {
                             <button onClick={() => handleOpenUserModal(u)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">Editar</button>
                             {(() => {
                               const currentUser = getCurrentUser();
+                              if (u.role === 'professional') return null; // Profissionais não têm senha de acesso ao painel
+
                               let canChange = false;
                               if (currentUser?.role === 'superadmin') canChange = true;
                               else if (currentUser?.role === 'manager' && (u.role === 'professional' || u.role === 'manager')) canChange = true;
 
-                              return canChange ? (
+                              if (!canChange) return (
+                                <div className="py-3 bg-white/5 text-white/5 cursor-not-allowed rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1 opacity-20">
+                                  <Lock className="w-3 h-3" /> Protegido
+                                </div>
+                              );
+
+                              return (
                                 <button onClick={() => handleOpenPasswordModal(u)} className="py-3 bg-white/5 hover:bg-amber-500/20 text-amber-500 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
                                   <Lock className="w-3 h-3" /> Senha
                                 </button>
-                              ) : (
-                                <div className="py-3 bg-white/5 text-white/5 cursor-not-allowed rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
-                                  <Lock className="w-3 h-3 opacity-20" /> Protegido
-                                </div>
                               );
                             })()}
                             <button onClick={() => handleDeleteItem('user', u.id)} className="col-span-2 py-2 bg-red-500/5 hover:bg-red-500/20 text-red-500 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all">Remover Acesso</button>

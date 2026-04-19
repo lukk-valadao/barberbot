@@ -393,23 +393,17 @@ app.post('/api/auth/login', async (req, res) => {
     if (!login || !password) return res.status(400).json({ error: 'Usuário e senha são obrigatórios.' });
 
     try {
-        // Busca por e-mail ou nome
+        // Busca por e-mail ou nome (apenas Superadmins e Managers podem logar)
         const result = await pool.query(
-            'SELECT * FROM users WHERE (email = $1 OR name = $1) AND active = true',
-            [login]
+            'SELECT * FROM users WHERE (email = $1 OR name = $1) AND active = true AND role != $2',
+            [login, 'professional']
         );
 
         if (result.rowCount === 0) {
-            return res.status(401).json({ error: 'Usuário não encontrado ou inativo.' });
+            return res.status(401).json({ error: 'Usuário não encontrado ou sem permissão de acesso.' });
         }
 
         const user = result.rows[0];
-
-        // Bloqueio de acesso para Profissionais
-        if (user.role === 'professional') {
-            return res.status(403).json({ error: 'Acesso negado. Profissionais não possuem permissão para entrar no painel administrativo.' });
-        }
-
         const isMatch = await bcrypt.compare(password, user.password_hash);
         
         if (!isMatch) {
@@ -722,13 +716,21 @@ app.get('/api/users', async (req, res) => {
 
 app.post('/api/users', async (req, res) => {
     const { name, email, password, role, company_id, professional_id, cargo } = req.body;
-    if (!name || !password || !role || !cargo) return res.status(400).json({ error: 'Name, password, role and cargo are required' });
+    
+    // Se não for profissional, senha é obrigatória. 
+    // Se for profissional, autorizamos sem senha (será gerada uma aleatória interna).
+    if (!name || (!password && role !== 'professional') || !role || !cargo) {
+        return res.status(400).json({ error: 'Name, role and cargo are required. Password is required for non-professionals.' });
+    }
     
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
         
-        const password_hash = await bcrypt.hash(password, 10);
+        // Gerar hash da senha (ou senha aleatória inalcançável para profissionais sem senha)
+        const passwordToHash = password || crypto.randomBytes(32).toString('hex');
+        const password_hash = await bcrypt.hash(passwordToHash, 10);
+
         let final_professional_id = professional_id || null;
         let final_company_id = company_id || null;
 
