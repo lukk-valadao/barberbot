@@ -1462,23 +1462,31 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return this._send(client, msg.from, respConv);
     }
 
-    // 1. COMANDOS GLOBAIS (Sempre prioridade)
+    // 1. COMANDOS GLOBAIS (Sempre prioridade, EXCETO se estivermos coletando nome)
+    const emOnboarding = estado.etapa === 'inicio' || estado.etapa === 'coletar_nome';
+
     if (['menu', 'voltar', 'principal', 'início', 'inicio'].includes(textoLower)) {
-      // 🔥 Preserva contato ao voltar ao menu
-      this._resetState(estado, 'menu', true);
-      this.atualizarMetrica('comandos_globais');
-      this.atualizarMetrica('respostas_corretas');
-      return this._enviarMenu(client, msg.from, estado);
+      if (emOnboarding) {
+        // Se for o primeiro contato, ignora o comando "menu" e deixa cair na lógica de onboarding abaixo
+      } else {
+        this._resetState(estado, 'menu', true);
+        this.atualizarMetrica('comandos_globais');
+        this.atualizarMetrica('respostas_corretas');
+        return this._enviarMenu(client, msg.from, estado);
+      }
     }
     if (['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar'].includes(textoLower)) {
-      this._resetState(estado, 'menu', true);
-      this.atualizarMetrica('comandos_globais');
-      this.atualizarMetrica('respostas_corretas');
-      return this._send(client, msg.from, `Cancelado 👍\n\nDigite "menu" para voltar às opções.`);
+      if (emOnboarding) {
+         // Se for onboarding, ignora para não confundir com o nome
+      } else {
+        this._resetState(estado, 'menu', true);
+        this.atualizarMetrica('comandos_globais');
+        this.atualizarMetrica('respostas_corretas');
+        return this._send(client, msg.from, `Cancelado 👍\n\nDigite "menu" para voltar às opções.`);
+      }
     }
 
     // 1.5 INTERCEPTAÇÃO DE PALAVRAS SENSÍVEIS (IA GUARD)
-    const emOnboarding = estado.etapa === 'inicio' || estado.etapa === 'coletar_nome';
     if (!emOnboarding) {
       const kwHuman = ['falar com alguém', 'falar com alguem', 'atendente', 'humano', 'reclamação', 'reclamar', 'não quero mais', 'nao quero mais'];
       const kwDuvidas = ['preço', 'preços', 'precificação', 'orçamento', 'custa', 'custam', 'custará', 'custos', 'encomendar', 'comprar', 'compras', 'precificar', 'quanto fica', 'onde fica', 'parcelar', 'parcelam', 'parcelamento', 'prazo'];
@@ -1523,7 +1531,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         ? this.configs.messages.greetings.boas_vindas[Math.floor(Math.random() * this.configs.messages.greetings.boas_vindas.length)]
         : this.configs.messages?.greetings?.boas_vindas;
 
-      return this._send(client, msg.from, this._render(template, vars));
+      let mensagemInicio = this._render(template, vars);
+      const msgNome = this._getMsg('greetings.pedido_nome', `😊 Antes de prosseguirmos, como posso te chamar?`);
+      
+      return this._send(client, msg.from, mensagemInicio + "\n\n" + this._render(msgNome, vars));
     }
 
     // 3. COLETAR NOME
@@ -1550,6 +1561,14 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
       const clean = nomeEncontrado.split(' ')[0].replace(/[^a-zA-ZÀ-ÿ\s]/g, '').trim();
       const normalizado = this._normalizar(clean);
+
+      // 🔥 PROTEÇÃO: Verifica se o usuário está tentando usar o menu sem se identificar
+      const isMenuCommand = textoLower === 'menu' || textoLower === 'voltar' || num === '0';
+      const isQuickSelection = /^[1-7]$/.test(num) && texto.trim().length <= 3;
+      
+      if (isMenuCommand || isQuickSelection) {
+        return this._send(client, msg.from, "😊 Gostaria muito de te ajudar com isso, mas antes preciso apenas saber o seu nome!\n\n*Como posso te chamar?*");
+      }
 
       if (this._nomesInvalidos.has(normalizado) || clean.length < 2 || /^\d+$/.test(clean)) {
         const msgNome = this._getMsg('greetings.pedido_nome', `😊 Antes de prosseguirmos! Como posso te chamar?`);
@@ -2259,7 +2278,11 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
   async _handleMeusDados(client, chatId, estado) {
     const customer = await db.getCustomer(chatId);
-    if (!customer) return this._send(client, chatId, "Sinto muito, não encontrei seus dados no sistema. 😕");
+    if (!customer) {
+      // Reverte o estado para o submenu principal para evitar vazamento de lógica de edição
+      estado.etapa = 'aguardando_area_cliente_submenu';
+      return this._send(client, chatId, "Sinto muito, não encontrei seus dados no sistema. 😕\n\nIsso pode acontecer se você ainda não finalizou seu primeiro agendamento.");
+    }
 
     const msg = `👤 *Seus Dados Pessoais*\n\n` +
       `📝 Nome: ${customer.name}\n` +
