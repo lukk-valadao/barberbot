@@ -1911,11 +1911,24 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.etapa = 'area_cliente_agendamentos';
         return this._handleMeusAgendamentos(client, msg.from, estado);
       }
+      if (num === '3') {
+        estado.etapa = 'area_cliente_lgpd';
+        const msgLgpd = `🔒 *Privacidade e Proteção de Dados*\n\nSua privacidade é importante para nós.\n\nColetamos apenas seu nome e telefone, com a finalidade exclusiva de realizar agendamentos e entrar em contato com você sobre seu atendimento.\n\n*Seus dados:*\n• Não são compartilhados com terceiros\n• Não são utilizados para envio de spam ou ofertas não solicitadas\n• São armazenados com segurança e utilizados apenas pelo tempo necessário para o atendimento\n\nAo continuar utilizando nosso atendimento, você concorda com esse uso.\n\nSe tiver qualquer dúvida ou quiser solicitar a exclusão dos seus dados, é só nos avisar por aqui.\n\n0️⃣ Voltar`;
+        return this._send(client, msg.from, msgLgpd);
+      }
       if (num === '0') {
         estado.etapa = 'menu';
         return this._enviarMenu(client, msg.from, estado);
       }
-      return this._send(client, msg.from, "Escolha uma opção:\n\n1️⃣ Meus Dados\n2️⃣ Meus Agendamentos\n\n0️⃣ Voltar ao menu");
+      return this._send(client, msg.from, "Escolha uma opção:\n\n1️⃣ Meus Dados\n2️⃣ Meus Agendamentos\n3️⃣ Privacidade (LGPD)\n\n0️⃣ Voltar ao menu");
+    }
+
+    if (estado.etapa === 'area_cliente_lgpd') {
+      if (num === '0') {
+        estado.etapa = 'aguardando_area_cliente_submenu';
+        return this._handleCustomerArea(client, msg.from, estado);
+      }
+      return this._send(client, msg.from, "Digite *0* para voltar para a Área do Cliente.");
     }
 
     if (estado.etapa === 'area_cliente_dados') {
@@ -2411,7 +2424,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
   _handleCustomerArea(client, chatId, estado) {
     const msg = `👤 *Área do Cliente*\n\n` +
       `1️⃣ Meus Dados\n` +
-      `2️⃣ Meus Agendamentos\n\n` +
+      `2️⃣ Meus Agendamentos\n` +
+      `3️⃣ Privacidade (LGPD)\n\n` +
       `0️⃣ Voltar ao Início`;
     return this._send(client, chatId, msg);
   }

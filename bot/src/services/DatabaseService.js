@@ -350,21 +350,22 @@ class DatabaseService {
     }
 
     async saveCustomer(customer) {
-        const { phone_id, name, email, password_hash, preferences = {}, metadata = {} } = customer;
+        const { phone_id, name, email, password_hash, whatsapp, preferences = {}, metadata = {} } = customer;
         const query = `
-            INSERT INTO customers (phone_id, name, email, password_hash, preferences, metadata)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO customers (phone_id, name, email, password_hash, whatsapp, preferences, metadata)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (phone_id) DO UPDATE SET
                 name = EXCLUDED.name,
                 email = EXCLUDED.email,
                 password_hash = COALESCE(EXCLUDED.password_hash, customers.password_hash),
+                whatsapp = COALESCE(EXCLUDED.whatsapp, customers.whatsapp),
                 preferences = customers.preferences || EXCLUDED.preferences,
                 metadata = customers.metadata || EXCLUDED.metadata,
                 updated_at = CURRENT_TIMESTAMP
             RETURNING *
         `;
         try {
-            const result = await this.pool.query(query, [phone_id, name, email, password_hash, JSON.stringify(preferences), JSON.stringify(metadata)]);
+            const result = await this.pool.query(query, [phone_id, name, email, password_hash, whatsapp, JSON.stringify(preferences), JSON.stringify(metadata)]);
             return result.rows[0];
         } catch (error) {
             console.error('Erro ao salvar cliente no DB:', error.message);
@@ -426,7 +427,7 @@ class DatabaseService {
     }
 
     async updateCustomerData(phoneId, data) {
-        const { name, email, password_hash, new_phone_id } = data;
+        const { name, email, password_hash, new_phone_id, whatsapp, late_cancellations, blocked_from_booking } = data;
         let query = 'UPDATE customers SET updated_at = CURRENT_TIMESTAMP';
         const values = [phoneId];
         let count = 2;
@@ -444,6 +445,21 @@ class DatabaseService {
             values.push(password_hash);
         }
         
+        if (whatsapp) {
+            query += `, whatsapp = $${count++}`;
+            values.push(whatsapp);
+        }
+
+        if (late_cancellations !== undefined) {
+            query += `, late_cancellations = $${count++}`;
+            values.push(late_cancellations);
+        }
+
+        if (blocked_from_booking !== undefined) {
+            query += `, blocked_from_booking = $${count++}`;
+            values.push(blocked_from_booking);
+        }
+
         // Se o telefone mudar, precisamos ter cuidado pois ele é a PK
         if (new_phone_id) {
             query += `, phone_id = $${count++}`;
@@ -461,10 +477,17 @@ class DatabaseService {
         }
     }
 
-    async cancelAppointment(appointmentId) {
+    async cancelAppointment(appointmentId, cancelledBy = 'sistema') {
         try {
-            const query = "UPDATE appointments SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *";
-            const result = await this.pool.query(query, [appointmentId]);
+            const query = `
+                UPDATE appointments 
+                SET status = 'cancelled', 
+                    updated_at = CURRENT_TIMESTAMP,
+                    notes = jsonb_set(notes, '{cancelled_by}', $2::jsonb)
+                WHERE id = $1 
+                RETURNING *
+            `;
+            const result = await this.pool.query(query, [appointmentId, JSON.stringify(cancelledBy)]);
             return result.rows[0];
         } catch (error) {
             console.error('Erro ao cancelar agendamento:', error.message);

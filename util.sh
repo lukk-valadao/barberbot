@@ -49,6 +49,7 @@ show_menu() {
 EOF
 
     echo -e "${RESET}"
+    echo -e "${GREEN}"
     echo "1. 🚀 Iniciar Sistema (Docker Build)"
     echo "2. 🛑 Desligar Sistema (Safe Down)"
     echo "3. 🔄 Reiniciar containers"
@@ -58,7 +59,7 @@ EOF
     echo "6. 🗄️  Backup COMPLETO (Banco + Arquivos + Assets)"
     echo "7. 🛡️  Checkpoint (Git Commit Local)"
     echo "8. 🚚 Gerar Arquivo de Instalação (Clean Build)"
-    echo "----------------------------------------------------------"
+    echo "---------------------------------------------------------"
     echo "9. 🤖 Executar Agente (Auditoria de Segurança)"
     echo "10. 🧹 Limpar Dados (Wipe Leads/Sessions)"
     echo "----------------------------------------------------------"
@@ -67,6 +68,7 @@ EOF
     echo "13. 📝 Git Commit (Mensagem Personalizada)"
     echo "0. ❌ Sair"
     echo "=========================================================="
+    echo -e "${RESET}"
 }
 
 handle_choice() {
