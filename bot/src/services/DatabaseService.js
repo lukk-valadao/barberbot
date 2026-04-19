@@ -37,7 +37,8 @@ class DatabaseService {
             ON CONFLICT (id) DO UPDATE SET
                 nome = EXCLUDED.nome,
                 email = EXCLUDED.email,
-                salvo_em = CURRENT_TIMESTAMP
+                salvo_em = CURRENT_TIMESTAMP,
+                oculto = false
         `;
         const leadValues = [leadId, nome, telefone, email];
 
@@ -322,7 +323,7 @@ class DatabaseService {
                     phone_id, customer_name, customer_phone, customer_email,
                     service_id, service_name, professional_id, professional_name,
                     appointment_date, appointment_time, end_time, duration_min, source, JSON.stringify(notes),
-                    appointment.price || 0, JSON.stringify(appointment.items || []), appointment.total_price || 0
+                    appointment.price || 0, JSON.stringify(appointment.items || []), appointment.total_price || appointment.price || 0
                 ]
             );
 

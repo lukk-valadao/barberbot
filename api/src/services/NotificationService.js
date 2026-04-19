@@ -19,13 +19,20 @@ class NotificationService {
 
         this.clients.push(newClient);
 
+        // Heartbeat (Ping) a cada 30 segundos para evitar que o Nginx/Chrome mate a conexão inativa
+        const heartbeat = setInterval(() => {
+            res.write(': keepalive\n\n');
+        }, 30000);
+
         // Remove cliente ao desconectar
         req.on('close', () => {
+            clearInterval(heartbeat);
             console.log(`[SSE] Client ${clientId} disconnected`);
             this.clients = this.clients.filter(c => c.id !== clientId);
         });
 
         console.log(`[SSE] Client ${clientId} connected. Total: ${this.clients.length}`);
+
         
         // Envia confirmação inicial
         this.sendToClient(newClient, { type: 'CONNECTED', message: 'SSE connection established' });

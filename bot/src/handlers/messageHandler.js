@@ -1019,6 +1019,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
   _responderConversacional(texto, estado) {
     if (estado.etapa === 'inicio' || estado.etapa === 'coletar_nome') return null;
 
+    // 🔒 RECADO GUARD: Se o bot está aguardando o texto do recado (ou confirmação),
+    // NUNCA interceptamos conversacionalmente — qualquer texto é o recado do cliente.
+    if (estado.etapa === 'aguardando_recado' || estado.etapa === 'aguardando_confirmacao_recado') return null;
+
     const t = this._normalizar(texto);
     const vars = this._getBaseVars(estado);
     const dict = this._getConversationalDict();
@@ -1461,7 +1465,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     });
     const menuTexto = (this.configs.menu?.principal || []).map(i => `${i.id}️⃣ ${i.titulo}`).join('\n');
     const template = estado.contador_fallback >= 2 ? fallbacks.nivel2 : fallbacks.nivel1;
-    const resposta = this._render(template, { ...vars, menu: menuTexto });
+    const resposta = this._render(template, { nome: estado.nome || 'amigo', menu: menuTexto });
     return this._send(client, msg.from, resposta);
   }
 
@@ -1554,12 +1558,15 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       return this._send(client, msg.from, convText);
     }
 
-    // 1. COMANDOS GLOBAIS (Sempre prioridade, EXCETO se estivermos coletando nome)
+    // 1. COMANDOS GLOBAIS (Sempre prioridade, EXCETO se estivermos coletando nome ou aguardando recado)
     const emOnboarding = estado.etapa === 'inicio' || estado.etapa === 'coletar_nome';
+    // 🔒 RECADO GUARD: Se o bot está coletando o recado do cliente, qualquer texto
+    // (mesmo que pareça um comando) é o próprio recado — não interromper!
+    const emColetaRecado = estado.etapa === 'aguardando_recado';
 
     if (['menu', 'voltar', 'principal', 'início', 'inicio'].includes(textoLower)) {
-      if (emOnboarding) {
-        // Se for o primeiro contato, ignora o comando "menu" e deixa cair na lógica de onboarding abaixo
+      if (emOnboarding || emColetaRecado) {
+        // Ignora: está coletando nome ou recado
       } else {
         this._resetState(estado, 'menu', true);
         this.atualizarMetrica('comandos_globais');
@@ -1568,8 +1575,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
     }
     if (['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar'].includes(textoLower)) {
-      if (emOnboarding) {
-        // Se for onboarding, ignora para não confundir com o nome
+      if (emOnboarding || emColetaRecado) {
+        // Ignora: está coletando nome ou recado
       } else {
         this._resetState(estado, 'menu', true);
         this.atualizarMetrica('comandos_globais');
@@ -1579,7 +1586,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     }
 
     // 1.5 INTERCEPTAÇÃO DE PALAVRAS SENSÍVEIS (IA GUARD)
-    if (!emOnboarding) {
+    if (!emOnboarding && !emColetaRecado) {
       const kwHuman = ['falar com alguém', 'falar com alguem', 'atendente', 'humano', 'reclamação', 'reclamar', 'não quero mais', 'nao quero mais'];
       const kwDuvidas = ['preço', 'preços', 'precificação', 'orçamento', 'custa', 'custam', 'custará', 'custos', 'encomendar', 'comprar', 'compras', 'precificar', 'quanto fica', 'onde fica', 'parcelar', 'parcelam', 'parcelamento', 'prazo'];
 

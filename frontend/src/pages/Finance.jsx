@@ -6,9 +6,15 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 export default function Finance() {
   const [stats, setStats] = useState({ by_professional: [], summary: {} });
   const [loading, setLoading] = useState(true);
-  const [filterDates, setFilterDates] = useState({
-    start: new Date().toISOString().split('T')[0],
-    end: new Date().toISOString().split('T')[0]
+  const [filterDates, setFilterDates] = useState(() => {
+    const today = new Date();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(today.getDate() + 1);
+    const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    return {
+      start: firstOfMonth.toISOString().split('T')[0],
+      end: tomorrow.toISOString().split('T')[0]
+    };
   });
 
   const fetchStats = () => {

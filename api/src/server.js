@@ -540,10 +540,14 @@ app.patch('/api/appointments/:id/status', async (req, res) => {
     }
 
     try {
-        const result = await pool.query(
-            'UPDATE appointments SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
-            [status, id]
-        );
+        // Ao concluir, garante que total_price reflita pelo menos o preço base do serviço
+        let updateQuery = 'UPDATE appointments SET status = $1, updated_at = CURRENT_TIMESTAMP';
+        if (status === 'completed') {
+            updateQuery += ', total_price = CASE WHEN (total_price IS NULL OR total_price = 0) THEN COALESCE(price, 0) ELSE total_price END';
+        }
+        updateQuery += ' WHERE id = $2 RETURNING *';
+
+        const result = await pool.query(updateQuery, [status, id]);
 
         if (result.rowCount === 0) {
             return res.status(404).json({ error: 'Appointment not found' });
@@ -614,8 +618,8 @@ app.get('/api/finance/stats', async (req, res) => {
         const statsQuery = `
             SELECT 
                 COUNT(*) as total_atendimentos,
-                COALESCE(SUM(total_price), 0) as faturamento_total,
-                COALESCE(AVG(total_price), 0) as ticket_medio,
+                COALESCE(SUM(COALESCE(NULLIF(total_price, 0), price, 0)), 0) as faturamento_total,
+                COALESCE(AVG(COALESCE(NULLIF(total_price, 0), price, 0)), 0) as ticket_medio,
                 professional_id,
                 MAX(professional_name) as professional_name
             FROM appointments
@@ -629,7 +633,7 @@ app.get('/api/finance/stats', async (req, res) => {
         const totalQuery = `
             SELECT 
                 COUNT(*) as total_atendimentos,
-                COALESCE(SUM(total_price), 0) as faturamento_total
+                COALESCE(SUM(COALESCE(NULLIF(total_price, 0), price, 0)), 0) as faturamento_total
             FROM appointments
             ${query}
         `;
