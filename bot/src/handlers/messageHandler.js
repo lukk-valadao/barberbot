@@ -7,6 +7,7 @@ const BookingService = require('../services/BookingService');
 const { exec } = require('child_process');
 const { MessageMedia } = require('whatsapp-web.js');
 const axios = require('axios');
+const crypto = require('crypto');
 
 class MessageHandler {
   constructor(loader, configs) {
@@ -155,25 +156,25 @@ class MessageHandler {
       if (chat && typeof chat.sendStateTyping === 'function') {
         await chat.sendStateTyping();
       }
-      
+
       const len = message.length;
-      
+
       // Lógica de cálculo humanizada (Fase 2):
       // 1. Base fixa de 4.5s (Aumentado em 2s conforme pedido)
       // 2. 25ms por caractere (simula uma velocidade de digitação razoável)
       // 3. Variação aleatória de +/- 15% para não parecer robótico
       let duration = 4500 + (len * 25);
-      
+
       const variation = (Math.random() * 0.3) - 0.15; // flutuação de -15% a +15%
       duration = duration * (1 + variation);
 
       // Limites atualizados: no mínimo 5 segundos e no máximo 10 segundos
       const finalDelay = Math.min(Math.max(duration, 5000), 10000);
-      
+
       await this._delay(finalDelay);
-    } catch (e) { 
+    } catch (e) {
       // Fallback seguro de 2 segundos caso falte o objeto chat ou ocorra erro
-      await this._delay(2000); 
+      await this._delay(2000);
     }
   }
 
@@ -201,13 +202,13 @@ class MessageHandler {
         if (await fs.pathExists(pathImg)) {
           const media = MessageMedia.fromFilePath(pathImg);
           const caption = `✂️ *${corte.nome}*\n${corte.descricao || ''}`;
-          
+
           // Abre o status de digitando logo antes de enviar a foto com a legenda
           try {
             const chat = await client.getChatById(chatId);
             await chat.sendStateTyping();
-          } catch (e) {}
-          
+          } catch (e) { }
+
           await client.sendMessage(chatId, media, { caption });
         } else {
           console.warn(`[GALLERY] Arquivo não encontrado: ${pathImg}`);
@@ -287,6 +288,11 @@ class MessageHandler {
   }
   _gerarProtocolo() { return '#' + Math.random().toString(36).substr(2, 6).toUpperCase(); }
 
+  _hashPassword(password) {
+    if (!password) return '';
+    return crypto.createHash('sha256').update(password).digest('hex');
+  }
+
   _getConversationalDict() {
     const config = this.configs.messages?.conversational || {};
     return {
@@ -323,10 +329,20 @@ class MessageHandler {
 
   async carregarEstado(userId) {
     const session = await db.getSession(userId);
+
+    const isNomeValido = (nome) => {
+      if (!nome) return false;
+      const clean = nome.split(' ')[0].replace(/[^a-zA-ZÀ-ÿ\s]/g, '').trim();
+      const norm = this._normalizar(clean);
+      if (clean.length < 2 || norm === 'null' || norm.includes('amig') || norm.includes('colega') || norm === 'cliente') return false;
+      if (this._nomesInvalidos.has(norm)) return false;
+      return true;
+    };
+
     if (!session) {
       // 👤 Tenta recuperar dados do cadastro (Clientes registrados)
       const customer = await db.getCustomer(userId);
-      if (customer) {
+      if (customer && isNomeValido(customer.name)) {
         this.estados[userId] = {
           ...this.getEstado(userId),
           nome: customer.name.split(' ')[0], // Usa o primeiro nome para a sessão
@@ -335,6 +351,7 @@ class MessageHandler {
         return this.estados[userId];
       }
 
+      // Se o cliente existe mas o nome for inválido, apenas iniciamos do zero no inicio
       // 🔥 RESET MANUAL: Se o dado foi apagado do banco de dados (ex: via Dashboard),
       // limpamos também a memória RAM do robô para que ele "esqueça" o usuário.
       if (this.estados[userId]) {
@@ -349,7 +366,13 @@ class MessageHandler {
       ...session,
       contexto: typeof session.contexto === 'string' ? JSON.parse(session.contexto) : (session.contexto || {})
     };
-    return this.getEstado(userId);
+
+    // Força a coleta do nome se a sessão atual tiver um nome genérico
+    if (!isNomeValido(this.estados[userId].nome) && !['inicio', 'coletar_nome'].includes(this.estados[userId].etapa)) {
+      this.estados[userId].etapa = 'inicio';
+    }
+
+    return this.estados[userId];
   }
 
   async salvarEstado(userId) {
@@ -382,10 +405,25 @@ class MessageHandler {
     if (novaEtapa) estado.etapa = novaEtapa;
   }
 
-  async _enviarMenu(client, chatId, estado) {
+  async _enviarMenu(client, chatId, estado, prefixoCustomizado = null) {
     const vars = this._getBaseVars(estado);
     const menuTexto = (this.configs.menu?.principal || []).map(i => `${i.id}️⃣ ${i.titulo}`).join('\n');
-    const template = this.configs.messages?.greetings?.menu_principal || 'Perfeito, *{nome}*! 😊\n\nComo posso te ajudar?\n\n{menu}\n{dica}';
+    let templateMenu = this.configs.messages?.greetings?.menu_principal;
+    
+    if (typeof templateMenu === 'string' && templateMenu.includes('||')) {
+      templateMenu = templateMenu.split('||').map(s => s.trim());
+    }
+
+    if (Array.isArray(templateMenu)) {
+      templateMenu = templateMenu[Math.floor(Math.random() * templateMenu.length)];
+    }
+    
+    let template = templateMenu || 'Perfeito, *{nome}*! 😊\n\nComo posso te ajudar?\n\n{menu}\n{dica}';
+    
+    if (prefixoCustomizado) {
+        template = prefixoCustomizado + '\n\n{menu}\n{dica}';
+    }
+    
     const mensagem = this._render(template, { ...vars, menu: menuTexto, dica: this.configs.menu?.dica || '' });
     return this._send(client, chatId, mensagem);
   }
@@ -472,6 +510,12 @@ class MessageHandler {
 
     if (!limitCheck.allowed) {
       return this._send(client, chatId, `Você já possui ${limitCheck.activeBookings} agendamento(s) ativo(s). Para seguir, fale com um atendente e ajuste um dos horários primeiro.`);
+    }
+
+    const customerCheck = await db.getCustomer(chatId);
+    if (customerCheck && customerCheck.blocked_from_booking) {
+      estado.etapa = 'menu';
+      return this._send(client, chatId, "🚫 *Acesso Bloqueado*\n\nVocê atingiu o limite de cancelamentos em cima da hora e está temporariamente bloqueado para novos agendamentos.\n\nPor favor, chame nosso atendimento pelo menu caso precise regularizar.");
     }
 
     // 👤 CHECK CUSTOMER REGISTRATION - MOVED TO END OF FIRST APPOINTMENT
@@ -753,7 +797,7 @@ class MessageHandler {
         await db.saveCustomer({
           phone_id: msg.from,
           name: estado.nome,
-          password_hash: password // Futuramente podemos aplicar um hash SHA-256 aqui
+          password_hash: this._hashPassword(password)
         });
 
         await this._send(client, msg.from, '✅ Cadastro realizado com sucesso! Agora vamos seguir com o seu agendamento.');
@@ -788,7 +832,20 @@ class MessageHandler {
 
       if (num === '1' || textoLower === 'sim') {
         estado.passo_atual = 2;
-        return this._send(client, msg.from, `Perfeito! Agora, por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+        let possiblePhone = msg.from.includes('@c.us') ? msg.from.split('@')[0].replace(/^55/, '') : null;
+        if (!possiblePhone) {
+           try {
+              const contact = await msg.getContact();
+              if (contact && contact.number) possiblePhone = contact.number.replace(/^55/, '');
+           } catch (e) {}
+        }
+        
+        if (possiblePhone && possiblePhone.length >= 10) {
+           estado.contexto.telefone_sugerido = possiblePhone;
+           return this._send(client, msg.from, `Perfeito! Vejo que seu WhatsApp é *${this._formatarTelefone(possiblePhone)}*.\n\nPodemos manter este número para contato?\n\n1 - Sim\n2 - Não, informar outro`);
+        } else {
+           return this._send(client, msg.from, `Perfeito! Agora, por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+        }
       } else if (num === '2' || textoLower === 'nao' || textoLower === 'não') {
         estado.etapa_interna = 'mudando_nome';
         return this._send(client, msg.from, `Sem problemas! Digite seu nome completo abaixo:`);
@@ -796,24 +853,49 @@ class MessageHandler {
         estado.nome = texto.trim();
         delete estado.etapa_interna;
         estado.passo_atual = 2;
-        return this._send(client, msg.from, `Feito, *${estado.nome}*! Agora, por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+        
+        let possiblePhone = msg.from.includes('@c.us') ? msg.from.split('@')[0].replace(/^55/, '') : null;
+        if (!possiblePhone) {
+           try {
+              const contact = await msg.getContact();
+              if (contact && contact.number) possiblePhone = contact.number.replace(/^55/, '');
+           } catch (e) {}
+        }
+        
+        if (possiblePhone && possiblePhone.length >= 10) {
+           estado.contexto.telefone_sugerido = possiblePhone;
+           return this._send(client, msg.from, `Feito, *${estado.nome}*! Vejo que seu WhatsApp é *${this._formatarTelefone(possiblePhone)}*.\n\nPodemos manter este número para contato?\n\n1 - Sim\n2 - Não, informar outro`);
+        } else {
+           return this._send(client, msg.from, `Feito, *${estado.nome}*! Agora, por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+        }
       }
       return this._send(client, msg.from, `Por favor, responda com *1* para confirmar ou *2* para mudar.`);
     }
 
     if (estado.passo_atual === 2) { // WhatsApp
+      if (estado.contexto.telefone_sugerido) {
+         if (num === '1' || textoLower === 'sim') {
+             estado.contexto.registro_whatsapp = estado.contexto.telefone_sugerido;
+             estado.passo_atual = 3;
+             return this._send(client, msg.from, `Ótimo! Para finalizar, crie um *PIN numérico de acesso* para sua futura área do cliente (ex: 1234, mínimo 4 dígitos):`);
+         } else if (num === '2' || textoLower === 'nao' || textoLower === 'não') {
+             delete estado.contexto.telefone_sugerido;
+             return this._send(client, msg.from, `Sem problemas. Por favor, me informe seu *número de WhatsApp* com DDD (ex: 11 99999-9999):`);
+         }
+      }
+      
       if (!this._validarTelefone(texto)) {
         return this._send(client, msg.from, `Número inválido. 😅 Por favor, envie seu WhatsApp com DDD (apenas números):`);
       }
       estado.contexto.registro_whatsapp = this._extrairNumero(texto);
       estado.passo_atual = 3;
-      return this._send(client, msg.from, `Ótimo! Para finalizar, escolha uma *senha* de acesso para sua futura área do cliente (mínimo 4 caracteres):`);
+      return this._send(client, msg.from, `Ótimo! Para finalizar, crie um *PIN numérico de acesso* para sua futura área do cliente (ex: 1234, mínimo 4 dígitos):`);
     }
 
-    if (estado.passo_atual === 3) { // Senha
+    if (estado.passo_atual === 3) { // Senha (PIN)
       const password = texto.trim();
       if (password.length < 4) {
-        return this._send(client, msg.from, 'Por favor, escolha uma senha com pelo menos 4 caracteres.');
+        return this._send(client, msg.from, 'Por favor, crie um PIN com pelo menos 4 dígitos.');
       }
       return this._finalizeBookingWithRegistration(client, msg, estado, password);
     }
@@ -830,7 +912,8 @@ class MessageHandler {
       await db.saveCustomer({
         phone_id: msg.from,
         name: estado.nome,
-        password_hash: password,
+        whatsapp: estado.contexto.registro_whatsapp,
+        password_hash: this._hashPassword(password),
         metadata: { whatsapp_confirmado: estado.contexto.registro_whatsapp }
       });
 
@@ -973,7 +1056,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
       const resps = this._getMsg('conversational.saudacao_respostas', [`${vars.saudacao}, *${nome}*! 😊 Como posso te ajudar?`, `Oie, *${nome}*! 🤗 Em que posso ser útil?`, `${vars.saudacao}! 💙 Estou aqui pra te atender. O que precisa?`]);
       const respsArr = Array.isArray(resps) ? resps : [resps];
-      return this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
+      const saudacaoEscolhida = this._render(respsArr[Math.floor(Math.random() * respsArr.length)], vars);
+      return { texto: saudacaoEscolhida, acao: 'mostrar_menu' };
     }
 
     if (this._matchDespedida(texto)) {
@@ -1456,10 +1540,18 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     // 0. CONVERSACIONAL (Ignorado se em fluxo ativo, exceto saída/cancelar)
     const respConv = this._responderConversacional(texto, estado);
     if (respConv) {
-      if (await preverRespostaRepetida(respConv)) return;
+      const isObject = typeof respConv === 'object';
+      const convText = isObject ? respConv.texto : respConv;
+      
+      if (await preverRespostaRepetida(convText)) return;
       this.atualizarMetrica('respostas_corretas');
       estado.contador_fallback = 0;
-      return this._send(client, msg.from, respConv);
+      
+      if (isObject && respConv.acao === 'mostrar_menu') {
+         estado.etapa = 'menu';
+         return this._enviarMenu(client, msg.from, estado, convText);
+      }
+      return this._send(client, msg.from, convText);
     }
 
     // 1. COMANDOS GLOBAIS (Sempre prioridade, EXCETO se estivermos coletando nome)
@@ -1477,7 +1569,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     }
     if (['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar'].includes(textoLower)) {
       if (emOnboarding) {
-         // Se for onboarding, ignora para não confundir com o nome
+        // Se for onboarding, ignora para não confundir com o nome
       } else {
         this._resetState(estado, 'menu', true);
         this.atualizarMetrica('comandos_globais');
@@ -1527,14 +1619,28 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     // 2. INÍCIO
     if (estado.etapa === 'inicio') {
       estado.etapa = 'coletar_nome';
-      const template = Array.isArray(this.configs.messages?.greetings?.boas_vindas)
-        ? this.configs.messages.greetings.boas_vindas[Math.floor(Math.random() * this.configs.messages.greetings.boas_vindas.length)]
-        : this.configs.messages?.greetings?.boas_vindas;
 
-      let mensagemInicio = this._render(template, vars);
       const msgNome = this._getMsg('greetings.pedido_nome', `😊 Antes de prosseguirmos, como posso te chamar?`);
-      
-      return this._send(client, msg.from, mensagemInicio + "\n\n" + this._render(msgNome, vars));
+      const isMenuCommand = ['menu', 'voltar', 'principal', 'início', 'inicio'].includes(textoLower);
+
+      if (isMenuCommand) {
+        const menuTexto = (this.configs.menu?.principal || []).map(i => `${i.id}️⃣ ${i.titulo}`).join('\n');
+        let tempRaw = this.configs.messages?.greetings?.menu_principal;
+        if (typeof tempRaw === 'string' && tempRaw.includes('||')) {
+          tempRaw = tempRaw.split('||').map(s => s.trim());
+        }
+        if (Array.isArray(tempRaw)) tempRaw = tempRaw[Math.floor(Math.random() * tempRaw.length)];
+        const templateMenu = tempRaw || 'Aqui vai o menu, *{nome}*!\n\n{menu}\n{dica}';
+        const mensagemMenu = this._render(templateMenu, { ...vars, menu: menuTexto, dica: this.configs.menu?.dica || '' });
+        return this._send(client, msg.from, mensagemMenu + "\n\n" + this._render(msgNome, vars));
+      } else {
+        const template = Array.isArray(this.configs.messages?.greetings?.boas_vindas)
+          ? this.configs.messages.greetings.boas_vindas[Math.floor(Math.random() * this.configs.messages.greetings.boas_vindas.length)]
+          : this.configs.messages?.greetings?.boas_vindas;
+
+        let mensagemInicio = this._render(template, vars);
+        return this._send(client, msg.from, mensagemInicio);
+      }
     }
 
     // 3. COLETAR NOME
@@ -1563,10 +1669,22 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       const normalizado = this._normalizar(clean);
 
       // 🔥 PROTEÇÃO: Verifica se o usuário está tentando usar o menu sem se identificar
-      const isMenuCommand = textoLower === 'menu' || textoLower === 'voltar' || num === '0';
+      const isMenuCommand = ['menu', 'voltar', 'principal', 'início', 'inicio'].includes(textoLower) || num === '0';
       const isQuickSelection = /^[1-7]$/.test(num) && texto.trim().length <= 3;
-      
-      if (isMenuCommand || isQuickSelection) {
+
+      if (isMenuCommand) {
+        const menuTexto = (this.configs.menu?.principal || []).map(i => `${i.id}️⃣ ${i.titulo}`).join('\n');
+        let tempRaw = this.configs.messages?.greetings?.menu_principal;
+        if (typeof tempRaw === 'string' && tempRaw.includes('||')) {
+          tempRaw = tempRaw.split('||').map(s => s.trim());
+        }
+        if (Array.isArray(tempRaw)) tempRaw = tempRaw[Math.floor(Math.random() * tempRaw.length)];
+        const templateMenu = tempRaw || 'Aqui vai o menu, *{nome}*!\n\n{menu}\n{dica}';
+        const mensagemMenu = this._render(templateMenu, { ...vars, menu: menuTexto, dica: this.configs.menu?.dica || '' });
+        return this._send(client, msg.from, mensagemMenu + "\n\n😊 Mas para continuarmos, preciso apenas saber o seu nome!\n\n*Como posso te chamar?*");
+      }
+
+      if (isQuickSelection) {
         return this._send(client, msg.from, "😊 Gostaria muito de te ajudar com isso, mas antes preciso apenas saber o seu nome!\n\n*Como posso te chamar?*");
       }
 
@@ -1692,7 +1810,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     if (estado.etapa === 'aguardando_recado') {
       const recado = texto;
       const protocolo = Array.from({ length: 8 }, () => Math.floor(Math.random() * 10)).join('');
-      
+
       await db.saveLead({
         nome: estado.nome,
         telefone: msg.from,
@@ -1769,6 +1887,21 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     }
 
     // 🆕 ÁREA DO CLIENTE
+    if (estado.etapa === 'autenticacao_area_cliente') {
+      if (texto === '0') {
+        estado.etapa = 'menu';
+        return this._enviarMenu(client, msg.from, estado);
+      }
+      const customer = await db.getCustomer(msg.from);
+      const pwInput = texto.trim();
+      const pwHash = this._hashPassword(pwInput);
+      if (!customer || (customer.password_hash !== pwInput && customer.password_hash !== pwHash)) {
+        return this._send(client, msg.from, "❌ PIN incorreto. Tente novamente (ou digite 0 para voltar ao menu):");
+      }
+      estado.etapa = 'aguardando_area_cliente_submenu';
+      return this._handleCustomerArea(client, msg.from, estado);
+    }
+
     if (estado.etapa === 'aguardando_area_cliente_submenu') {
       if (num === '1') {
         estado.etapa = 'area_cliente_dados';
@@ -1796,7 +1929,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
       if (num === '3') {
         estado.etapa = 'trocando_senha_atual';
-        return this._send(client, msg.from, "Para sua segurança, informe sua *senha atual* (ou 0 para cancelar):");
+        return this._send(client, msg.from, "Para sua segurança, informe seu *PIN atual* (ou 0 para cancelar):");
       }
       if (num === '0') {
         estado.etapa = 'aguardando_area_cliente_submenu';
@@ -1823,21 +1956,20 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     }
 
     if (estado.etapa === 'editando_telefone') {
-        if (texto === '0') {
-          estado.etapa = 'area_cliente_dados';
-          return this._handleMeusDados(client, msg.from, estado);
-        }
-        const novoTel = texto.replace(/\D/g, '');
-        if (novoTel.length < 10) return this._send(client, msg.from, "Número inválido. Use o formato DDD + Número.");
-        const newJid = novoTel.includes('@') ? novoTel : `${novoTel}@c.us`;
-        try {
-          await db.updateCustomerData(msg.from, { new_phone_id: newJid });
-          await this._send(client, msg.from, "✅ Telefone atualizado! Na próxima vez, utilize este novo número para falar comigo. 😉");
-          estado.etapa = 'area_cliente_dados';
-          return this._handleMeusDados(client, msg.from, estado);
-        } catch (e) {
-          return this._send(client, msg.from, "Erro ao atualizar telefone. Pode ser que este número já esteja cadastrado.");
-        }
+      if (texto === '0') {
+        estado.etapa = 'area_cliente_dados';
+        return this._handleMeusDados(client, msg.from, estado);
+      }
+      const novoTel = texto.replace(/\D/g, '');
+      if (novoTel.length < 10) return this._send(client, msg.from, "Número inválido. Use o formato DDD + Número.");
+      try {
+        await db.updateCustomerData(msg.from, { whatsapp: novoTel });
+        await this._send(client, msg.from, "✅ Número do WhatsApp atualizado com sucesso! 😉");
+        estado.etapa = 'area_cliente_dados';
+        return this._handleMeusDados(client, msg.from, estado);
+      } catch (e) {
+        return this._send(client, msg.from, "Erro ao atualizar telefone. Pode ser que este número já esteja cadastrado.");
+      }
     }
 
     if (estado.etapa === 'trocando_senha_atual') {
@@ -1846,11 +1978,13 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         return this._handleMeusDados(client, msg.from, estado);
       }
       const customer = await db.getCustomer(msg.from);
-      if (customer.password_hash !== texto) {
-          return this._send(client, msg.from, "❌ Senha atual incorreta. Tente novamente (ou 0 para cancelar):");
+      const pwInput = texto.trim();
+      const pwHash = this._hashPassword(pwInput);
+      if (customer.password_hash !== pwInput && customer.password_hash !== pwHash) {
+        return this._send(client, msg.from, "❌ PIN atual incorreto. Tente novamente (ou 0 para cancelar):");
       }
       estado.etapa = 'trocando_senha_nova';
-      return this._send(client, msg.from, "Agora, digite sua *NOVA senha*:");
+      return this._send(client, msg.from, "Agora, digite seu *NOVO PIN* (mínimo de 4 dígitos):");
     }
 
     if (estado.etapa === 'trocando_senha_nova') {
@@ -1858,10 +1992,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.etapa = 'area_cliente_dados';
         return this._handleMeusDados(client, msg.from, estado);
       }
-      if (texto.length < 4) return this._send(client, msg.from, "A senha deve ter pelo menos 4 caracteres.");
+      if (texto.length < 4) return this._send(client, msg.from, "O PIN deve ter pelo menos 4 dígitos.");
       estado.contexto.nova_senha_tmp = texto;
       estado.etapa = 'trocando_senha_confirma';
-      return this._send(client, msg.from, "Por favor, *confirme* sua nova senha:");
+      return this._send(client, msg.from, "Por favor, *confirme* seu novo PIN:");
     }
 
     if (estado.etapa === 'trocando_senha_confirma') {
@@ -1870,12 +2004,12 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         return this._handleMeusDados(client, msg.from, estado);
       }
       if (texto !== estado.contexto.nova_senha_tmp) {
-        return this._send(client, msg.from, "❌ As senhas não coincidem. Digite a nova senha novamente:");
+        return this._send(client, msg.from, "❌ Os PINs não coincidem. Digite o novo PIN novamente:");
       }
       try {
-        await db.updateCustomerData(msg.from, { password_hash: texto });
+        await db.updateCustomerData(msg.from, { password_hash: this._hashPassword(texto) });
         delete estado.contexto.nova_senha_tmp;
-        await this._send(client, msg.from, "✅ Senha alterada com sucesso!");
+        await this._send(client, msg.from, "✅ PIN alterado com sucesso!");
         estado.etapa = 'area_cliente_dados';
         return this._handleMeusDados(client, msg.from, estado);
       } catch (e) {
@@ -1906,8 +2040,41 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (num === '9') { // Cancelar
         const appointment = estado.contexto.agendamento_selecionado;
         try {
-          await db.cancelAppointment(appointment.id);
-          await this._send(client, msg.from, "✅ Agendamento cancelado com sucesso!");
+          // Checagem de prazo de cancelamento (< 1 hora)
+          const now = new Date();
+          const aptDate = new Date(`${appointment.appointment_date}T${appointment.appointment_time}`);
+          const diffMs = aptDate - now;
+          const diffHours = diffMs / (1000 * 60 * 60);
+
+          let emitStrike = false;
+          let isBlockedNow = false;
+          let totalFaltas = 0;
+
+          if (diffHours >= 0 && diffHours <= 1) { // Menos de 1h antes (ou até na hora exata)
+             const customer = await db.getCustomer(msg.from);
+             if (customer) {
+                totalFaltas = (customer.late_cancellations || 0) + 1;
+                isBlockedNow = totalFaltas >= 3;
+                await db.updateCustomerData(msg.from, { 
+                   late_cancellations: totalFaltas, 
+                   blocked_from_booking: isBlockedNow 
+                });
+                emitStrike = true;
+             }
+          }
+
+          await db.cancelAppointment(appointment.id, 'cliente');
+          
+          if (emitStrike) {
+             if (isBlockedNow) {
+                await this._send(client, msg.from, `🚫 *Bloqueio de Agenda*\n\nVocê realizou seu 3º cancelamento de última hora consecutivo. Seu acesso a novos agendamentos foi bloqueado.\n\nFale com nosso atendimento.`);
+             } else {
+                await this._send(client, msg.from, `⚠️ *Atenção (Falta ${totalFaltas}/3)*\n\nNotamos que você cancelou em cima da hora (< 1h). Isso prejudica a agenda do barbeiro e bloqueia a chance de outro cliente. Na 3º ocorrência seu número será bloqueado para novos agendamentos.`);
+             }
+          } else {
+             await this._send(client, msg.from, "✅ Agendamento cancelado com sucesso!");
+          }
+
           estado.etapa = 'area_cliente_agendamentos';
           return this._handleMeusAgendamentos(client, msg.from, estado);
         } catch (e) {
@@ -1975,13 +2142,13 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (intencao.acao === 'transferir_humano' || intencao.acao === 'solicitar_humanos') {
         const atendimento = this.configs.company?.atendimento || { online: true };
         const isOnline = atendimento.online !== false;
-        
+
         if (isOnline) {
           this._notifyDashboard('HUMAN_REQUEST', { nome: estado.nome, telefone: msg.from, motivo: 'Intenção NLP' });
           const handoffMsg = atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊';
           return this._send(client, msg.from, this._render(handoffMsg, vars));
         } else {
-          const offlineMsg = (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕') + 
+          const offlineMsg = (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕') +
             "\n\n*Gostaria de deixar um recado em destaque para que entremos em contato assim que possível?*\n\n1 - Sim\n2 - Não";
           estado.etapa = 'aguardando_confirmacao_recado';
           return this._send(client, msg.from, this._render(offlineMsg, vars));
@@ -2026,7 +2193,8 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
       // Se houver uma resposta configurada no Dashboard (Menu Digital), ela é a PRIORIDADE
       // EXCETO se for o início de um agendamento (num 1), para evitar mensagens duplicadas com a lógica do sistema.
-      if (itemMenu?.resposta && num !== '1' && action !== 'iniciar_agendamento' && num !== '6') {
+      // E não aplica para a Área do Cliente (7), pois ela possui fluxo de autenticação próprio logo em seguida.
+      if (itemMenu?.resposta && num !== '1' && action !== 'iniciar_agendamento' && num !== '6' && num !== '7' && action !== 'area_cliente') {
         await this._send(client, msg.from, this._render(itemMenu.resposta, vars));
 
         // Se a opção for puramente informativa (sem ação de fluxo ou sistemas complexos), encerramos aqui.
@@ -2066,7 +2234,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           const handoffMsg = atendimento.msg_disponivel || 'Perfeito, vou te conectar com alguém da equipe 😊';
           return this._send(client, msg.from, this._render(handoffMsg, vars));
         } else {
-          const offlineMsg = (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕') + 
+          const offlineMsg = (atendimento.msg_indisponivel || 'No momento nossa equipe não está disponível 😕') +
             "\n\n*Gostaria de deixar um recado em destaque para que entremos em contato assim que possível?*\n\n1 - Sim\n2 - Não";
           estado.etapa = 'aguardando_confirmacao_recado';
           return this._send(client, msg.from, this._render(offlineMsg, vars));
@@ -2133,8 +2301,12 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
 
       if (num === '7' || action === 'area_cliente' || itemMenu?.node === 'area_cliente') {
-        estado.etapa = 'aguardando_area_cliente_submenu';
-        return this._handleCustomerArea(client, msg.from, estado);
+        const customer = await db.getCustomer(msg.from);
+        if (!customer || !customer.password_hash) {
+           return this._send(client, msg.from, "❌ A Área do Cliente é exclusiva. Você precisa ter um cadastro e uma *senha*. Siga pelo menu principal para realizar seu primeiro agendamento e nós criaremos seu cadastro no processo, junto com a senha!");
+        }
+        estado.etapa = 'autenticacao_area_cliente';
+        return this._send(client, msg.from, "🔐 *Área Segura*\n\nPara sua segurança, digite a sua *senha* de acesso (ou 0 para cancelar e voltar):");
       }
 
       // Fallback para itens não mapeados mas existentes no menu
@@ -2286,7 +2458,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
     const msg = `👤 *Seus Dados Pessoais*\n\n` +
       `📝 Nome: ${customer.name}\n` +
-      `📱 WhatsApp: ${customer.phone_id.replace('@c.us', '')}\n` +
+      `📱 WhatsApp: ${customer.whatsapp || customer.phone_id.replace('@c.us', '')}\n` +
       `🔑 Senha: *****\n\n` +
       `1️⃣ Alterar Nome\n` +
       `2️⃣ Alterar WhatsApp\n` +
