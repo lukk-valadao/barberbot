@@ -1,26 +1,65 @@
-// Configurações Globais do Frontend
 export const API_URL = window.location.origin;
-
-// A chave é injetada no build via variável de ambiente do Vite (VITE_API_KEY)
-// Nunca hardcode secrets no código-fonte.
-// Em produção, implemente um sistema de login com JWT.
 export const ADMIN_API_KEY = import.meta.env.VITE_API_KEY || '';
 
 export const fetchWithAuth = async (url, options = {}) => {
-  if (!ADMIN_API_KEY) {
-    console.error('VITE_API_KEY não configurada. Verifique o .env ou variáveis de build.');
-  }
-
+  const token = localStorage.getItem('whatabotz_token');
+  
   const headers = {
+    'Content-Type': 'application/json',
     ...options.headers,
-    'x-api-key': ADMIN_API_KEY,
   };
+
+  // Se houver um token JWT, usamos ele (Prioridade para o Dashboard)
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  } else {
+    // Caso contrário, tentamos usar a API Key injetada no build (Fallback)
+    const apiKey = import.meta.env.VITE_API_KEY || '';
+    if (apiKey) {
+      headers['x-api-key'] = apiKey;
+    }
+  }
 
   const response = await fetch(url, { ...options, headers });
   
-  if (response.status === 401) {
-    console.error('Falha na autenticação: API Key inválida ou ausente.');
+  if (response.status === 401 || response.status === 403) {
+    // Se o token expirou ou é inválido, limpamos e redirecionamos para login
+    if (token && !url.includes('/api/auth/login')) {
+      localStorage.removeItem('whatabotz_token');
+      localStorage.removeItem('whatabotz_user');
+      window.location.href = '/login';
+    }
   }
 
   return response;
+};
+
+// Helpers de Autenticação
+export const login = async (loginIdentifier, password) => {
+  const response = await fetch(`${API_URL}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ login: loginIdentifier, password }),
+  });
+
+  if (response.ok) {
+    const data = await response.json();
+    localStorage.setItem('whatabotz_token', data.token);
+    localStorage.setItem('whatabotz_user', JSON.stringify(data.user));
+    return data;
+  } else {
+    const error = await response.json();
+    throw new Error(error.error || 'Falha no login');
+  }
+};
+
+export const logout = () => {
+  localStorage.removeItem('whatabotz_token');
+  localStorage.removeItem('whatabotz_user');
+  window.location.href = '/login';
+};
+
+export const getCurrentUser = () => {
+  const user = localStorage.getItem('whatabotz_user');
+  return user ? JSON.parse(user) : null;
 };

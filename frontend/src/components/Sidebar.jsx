@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Users, MessageSquareText, Settings, Bot, Database, Calendar, DollarSign, Image } from 'lucide-react';
-import { API_URL, fetchWithAuth } from '../api';
+import { LayoutDashboard, Users, MessageSquareText, Settings, Bot, Database, Calendar, DollarSign, Image, LogOut, User } from 'lucide-react';
+import { API_URL, fetchWithAuth, logout, getCurrentUser } from '../api';
 
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -67,8 +67,31 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div className="p-6 text-xs text-textMuted text-center">
-        Whatabotz v2.3.9
+      <div className="mt-auto p-4 space-y-4">
+        {/* Card do Usuário Logado */}
+        {getCurrentUser() && (
+          <div className="p-4 bg-white/5 rounded-2xl border border-white/5 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center border border-primary/30">
+              <User className="w-5 h-5 text-primary" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-black text-white truncate uppercase tracking-tighter">{getCurrentUser().name}</p>
+              <p className="text-[9px] text-textMuted uppercase font-bold tracking-widest">{getCurrentUser().role}</p>
+            </div>
+          </div>
+        )}
+
+        <button
+          onClick={logout}
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-lg font-medium text-red-400 hover:bg-red-500/10 transition-all duration-200"
+        >
+          <LogOut className="w-5 h-5" />
+          Sair do Sistema
+        </button>
+
+        <div className="text-xs text-textMuted text-center pt-2">
+          Whatabotz v2.3.9
+        </div>
       </div>
     </aside>
   );

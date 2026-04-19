@@ -8,10 +8,24 @@ import Settings from './pages/Settings';
 import Flows from './pages/Flows';
 import Database from './pages/Database';
 import Gallery from './pages/Gallery';
+import Login from './pages/Login';
 import SoundNotification from './components/SoundNotification';
+import { getCurrentUser } from './api';
 
 
 export default function App() {
+  const user = getCurrentUser();
+  const isLoginPage = window.location.pathname === '/login';
+
+  if (!user && !isLoginPage) {
+    window.location.href = '/login';
+    return null;
+  }
+
+  if (isLoginPage) {
+    return <Login />;
+  }
+
   return (
     <div className="flex min-h-screen bg-background">
       <SoundNotification />
@@ -26,8 +40,8 @@ export default function App() {
           <Route path="/settings" element={<Settings />} />
           <Route path="/database" element={<Database />} />
           <Route path="/gallery" element={<Gallery />} />
+          <Route path="/login" element={<Login />} />
         </Routes>
-
       </main>
     </div>
   );

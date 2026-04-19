@@ -12,6 +12,9 @@ const path = require('path');
 const { exec } = require('child_process');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret-for-dev';
 
 const app = express();
 app.set('trust proxy', true); // Essencial para Nginx Proxy
@@ -52,7 +55,7 @@ app.use(cors({
         return callback(new Error('CORS: Origin não permitida'), false);
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'x-api-key'],
+    allowedHeaders: ['Content-Type', 'x-api-key', 'Authorization'],
     credentials: true,
 }));
 
@@ -355,28 +358,79 @@ function validateTableName(tableName) {
 
 // === MIDDLEWARE DE SEGURANÇA ===
 const authMiddleware = (req, res, next) => {
-    // EventSource (SSE) não suporta headers customizados, então aceitamos via query param
-    const apiKey = req.headers['x-api-key'] || req.query.api_key;
-    const validKey = process.env.ADMIN_API_KEY;
-    
-    // Fail-safe: Se a chave não estiver no .env, bloqueia tudo
-    if (!validKey) {
-        console.error('❌ [CRITICAL SECURITY] ADMIN_API_KEY não definida no ambiente (.env)!');
-        return res.status(500).json({ error: 'Security misconfiguration: Missing API Key' });
-    }
-
     if (req.path === '/health') return next();
 
-    if (!apiKey || apiKey !== validKey) {
-        console.warn(`[SECURITY] Acesso negado de IP: ${req.ip} para ${req.path}`);
-        return res.status(401).json({ error: 'Unauthorized: Invalid or missing API Key' });
+    // 1. Chave de API (Para o Bot e Scripts Internos)
+    const apiKey = req.headers['x-api-key'] || req.query.api_key;
+    if (apiKey && apiKey === process.env.ADMIN_API_KEY) {
+        return next();
     }
-    next();
+
+    // 2. Autenticação por Token JWT (Para Usuários do Dashboard)
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+
+    if (token) {
+        try {
+            const decoded = jwt.verify(token, JWT_SECRET);
+            req.user = decoded; 
+            return next();
+        } catch (err) {
+            return res.status(403).json({ error: 'Sessão inválida ou expirada. Faça login novamente.' });
+        }
+    }
+
+    // Fallback: Acesso Negado
+    console.warn(`[SECURITY] Acesso negado de IP: ${req.ip} para ${req.path}`);
+    return res.status(401).json({ error: 'Acesso não autorizado. Chave de API ou Token ausentes.' });
 };
 
 const NotificationService = require('./services/NotificationService');
 
+// === ROTAS PÚBLICAS (SEM AUTH) ===
+app.post('/api/auth/login', async (req, res) => {
+    const { login, password } = req.body;
+    if (!login || !password) return res.status(400).json({ error: 'Usuário e senha são obrigatórios.' });
+
+    try {
+        // Busca por e-mail ou nome
+        const result = await pool.query(
+            'SELECT * FROM users WHERE (email = $1 OR name = $1) AND active = true',
+            [login]
+        );
+
+        if (result.rowCount === 0) {
+            return res.status(401).json({ error: 'Usuário não encontrado ou inativo.' });
+        }
+
+        const user = result.rows[0];
+        const isMatch = await bcrypt.compare(password, user.password_hash);
+        
+        if (!isMatch) {
+            return res.status(401).json({ error: 'Senha incorreta.' });
+        }
+
+        // Gera o token com dados básicos
+        const token = jwt.sign(
+            { id: user.id, email: user.email, name: user.name, role: user.role },
+            JWT_SECRET,
+            { expiresIn: '24h' }
+        );
+
+        res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Erro interno ao realizar login.' });
+    }
+});
+
 app.use(authMiddleware);
+
+// === ROTAS PROTEGIDAS (COM AUTH) ===
+app.get('/api/auth/me', (req, res) => {
+    // Retorna os dados do usuário extraídos do token pelo middleware
+    res.json(req.user);
+});
 
 // === ROTAS DE EVENTOS EM TEMPO REAL (SSE) ===
 // Endpoint para o Frontend ouvir eventos
@@ -743,19 +797,51 @@ app.put('/api/users/:id', async (req, res) => {
 
 app.patch('/api/users/:id/password', async (req, res) => {
     const { password } = req.body;
-    if (!password) return res.status(400).json({ error: 'Password is required' });
-    
+    const targetUserId = req.params.id;
+    const requester = req.user; // Definido pelo authMiddleware
+
+    if (!password) return res.status(400).json({ error: 'A nova senha é obrigatória.' });
+
     try {
+        // 1. Busca dados do alvo para verificar a role
+        const targetResult = await pool.query('SELECT id, name, role FROM users WHERE id = $1', [targetUserId]);
+        if (targetResult.rowCount === 0) return res.status(404).json({ error: 'Usuário alvo não encontrado.' });
+        
+        const targetUser = targetResult.rows[0];
+
+        // 2. Validação de Hierarquia
+        let canChange = false;
+
+        // Se o requisitante for Superadmin, pode tudo
+        if (requester.role === 'superadmin') {
+            canChange = true;
+        } 
+        // Se for Manager, pode mudar outros managers e profissionais
+        else if (requester.role === 'manager' && (targetUser.role === 'professional' || targetUser.role === 'manager')) {
+            canChange = true;
+        }
+        // Se for Professional, só pode mudar a própria senha
+        else if (requester.role === 'professional' && requester.id === targetUser.id) {
+            canChange = true;
+        }
+
+        if (!canChange) {
+            return res.status(403).json({ 
+                error: `Ops! Você (${requester.role}) não tem permissão para alterar a senha de um ${targetUser.role}.` 
+            });
+        }
+
+        // 3. Executa a alteração
         const password_hash = await bcrypt.hash(password, 10);
-        const result = await pool.query(
+        await pool.query(
             'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-            [password_hash, req.params.id]
+            [password_hash, targetUserId]
         );
-        if (result.rowCount === 0) return res.status(404).json({ error: 'User not found' });
-        res.json({ success: true, message: 'Password updated successfully' });
+
+        res.json({ success: true, message: 'Senha atualizada com sucesso!' });
     } catch (err) {
         console.error(err);
-        res.status(500).json({ error: 'Failed to update password' });
+        res.status(500).json({ error: 'Erro ao processar alteração de senha.' });
     }
 });
 

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, memo, useMemo } from 'react';
 import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck, ShoppingBag } from 'lucide-react';
 
-import { API_URL, fetchWithAuth } from '../api';
+import { API_URL, fetchWithAuth, getCurrentUser } from '../api';
 
 const AI_TEMPLATES = {
   openrouter: {
@@ -1299,6 +1299,20 @@ export default function Settings() {
   }, [userForm, editingItem, fetchUsers, fetchProfessionals]);
 
   const handleOpenPasswordModal = useCallback((item) => {
+    const currentUser = getCurrentUser();
+    if (!currentUser) return;
+
+    // Verificar se pode mudar a senha deste usuário
+    let allowed = false;
+    if (currentUser.role === 'superadmin') allowed = true;
+    else if (currentUser.role === 'manager' && (item.role === 'professional' || item.role === 'manager')) allowed = true;
+    else if (currentUser.role === 'professional' && currentUser.id === item.id) allowed = true;
+
+    if (!allowed) {
+      setSystemMessage({ type: 'error', text: `Você não tem permissão para alterar a senha de um ${item.role}.` });
+      return;
+    }
+
     setEditingItem(item);
     setPasswordForm({ password: '', confirmPassword: '' });
     setShowPasswordModal(true);
@@ -2194,9 +2208,23 @@ export default function Settings() {
 
                           <div className="grid grid-cols-2 gap-2 mt-6 pt-6 border-t border-white/5">
                             <button onClick={() => handleOpenUserModal(u)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">Editar</button>
-                            <button onClick={() => handleOpenPasswordModal(u)} className="py-3 bg-white/5 hover:bg-amber-500/20 text-amber-500 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
-                              <Lock className="w-3 h-3" /> Senha
-                            </button>
+                            {(() => {
+                              const currentUser = getCurrentUser();
+                              let canChange = false;
+                              if (currentUser?.role === 'superadmin') canChange = true;
+                              else if (currentUser?.role === 'manager' && (u.role === 'professional' || u.role === 'manager')) canChange = true;
+                              else if (currentUser?.role === 'professional' && currentUser?.id === u.id) canChange = true;
+
+                              return canChange ? (
+                                <button onClick={() => handleOpenPasswordModal(u)} className="py-3 bg-white/5 hover:bg-amber-500/20 text-amber-500 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
+                                  <Lock className="w-3 h-3" /> Senha
+                                </button>
+                              ) : (
+                                <div className="py-3 bg-white/5 text-white/5 cursor-not-allowed rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
+                                  <Lock className="w-3 h-3 opacity-20" /> Protegido
+                                </div>
+                              );
+                            })()}
                             <button onClick={() => handleDeleteItem('user', u.id)} className="col-span-2 py-2 bg-red-500/5 hover:bg-red-500/20 text-red-500 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all">Remover Acesso</button>
                           </div>
                         </div>
