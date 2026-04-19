@@ -404,6 +404,12 @@ app.post('/api/auth/login', async (req, res) => {
         }
 
         const user = result.rows[0];
+
+        // Bloqueio de acesso para Profissionais
+        if (user.role === 'professional') {
+            return res.status(403).json({ error: 'Acesso negado. Profissionais não possuem permissão para entrar no painel administrativo.' });
+        }
+
         const isMatch = await bcrypt.compare(password, user.password_hash);
         
         if (!isMatch) {
@@ -818,10 +824,6 @@ app.patch('/api/users/:id/password', async (req, res) => {
         } 
         // Se for Manager, pode mudar outros managers e profissionais
         else if (requester.role === 'manager' && (targetUser.role === 'professional' || targetUser.role === 'manager')) {
-            canChange = true;
-        }
-        // Se for Professional, só pode mudar a própria senha
-        else if (requester.role === 'professional' && requester.id === targetUser.id) {
             canChange = true;
         }
 

@@ -1306,7 +1306,6 @@ export default function Settings() {
     let allowed = false;
     if (currentUser.role === 'superadmin') allowed = true;
     else if (currentUser.role === 'manager' && (item.role === 'professional' || item.role === 'manager')) allowed = true;
-    else if (currentUser.role === 'professional' && currentUser.id === item.id) allowed = true;
 
     if (!allowed) {
       setSystemMessage({ type: 'error', text: `Você não tem permissão para alterar a senha de um ${item.role}.` });
@@ -2058,16 +2057,8 @@ export default function Settings() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 mt-6">
+                        <div className="grid grid-cols-1 gap-2 mt-6">
                            <button onClick={() => handleOpenProfModal(p)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
-                           <button onClick={() => {
-                             // Tenta encontrar o usuário vinculado a este profissional
-                             const user = users.find(u => u.professional_id === p.id);
-                             if (user) handleOpenPasswordModal(user);
-                             else alert('Este profissional não possui um usuário de acesso vinculado.');
-                           }} className="py-3 bg-white/5 hover:bg-amber-500/20 text-textMuted hover:text-amber-400 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-2">
-                             <Lock className="w-3 h-3" /> Senha
-                           </button>
                         </div>
                       </div>
                     ))}
@@ -2213,7 +2204,6 @@ export default function Settings() {
                               let canChange = false;
                               if (currentUser?.role === 'superadmin') canChange = true;
                               else if (currentUser?.role === 'manager' && (u.role === 'professional' || u.role === 'manager')) canChange = true;
-                              else if (currentUser?.role === 'professional' && currentUser?.id === u.id) canChange = true;
 
                               return canChange ? (
                                 <button onClick={() => handleOpenPasswordModal(u)} className="py-3 bg-white/5 hover:bg-amber-500/20 text-amber-500 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1">
@@ -2244,8 +2234,8 @@ export default function Settings() {
                         <h5 className="text-white font-bold text-sm">Níveis de Permissão</h5>
                         <p className="text-xs text-textMuted mt-1 leading-relaxed">
                           **Superadmin:** Controle total (Dono do estabelecimento). <br/>
-                          **Admin:** Gestão operacional, edição de serviços, produtos e equipe. <br/>
-                          **Profissional:** Consultas e alterações apenas na própria agenda.
+                          **Manager:** Gestão operacional, edição de serviços, produtos e equipe. <br/>
+                          **Professional:** Sem acesso ao painel (Barbeiros).
                         </p>
                       </div>
                     </div>
