@@ -66,6 +66,59 @@ const SaveButton = memo(({ category, savingStatus, settings, draftSettings, onSa
   );
 });
 
+const CustomSelect = memo(({ label, value, options, onChange, placeholder = "Selecione uma opção", icon: Icon }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const selectedOption = options.find(opt => opt.value === value);
+
+  return (
+    <div className="space-y-2 relative">
+      {label && <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">{label}</label>}
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 flex items-center justify-between hover:border-white/10 transition-all text-left group"
+      >
+        <div className="flex items-center gap-3">
+          {Icon && <Icon className="w-4 h-4 text-textMuted group-hover:text-primary transition-colors" />}
+          <span className={selectedOption ? "text-white text-sm" : "text-textMuted text-sm"}>
+            {selectedOption ? selectedOption.label : placeholder}
+          </span>
+        </div>
+        <ChevronDown className={`w-4 h-4 text-textMuted transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+
+      {isOpen && (
+        <>
+          <div className="fixed inset-0 z-[110]" onClick={() => setIsOpen(false)} />
+          <div className="absolute top-full left-0 right-0 mt-2 bg-[#0d0f14] border border-white/10 rounded-2xl overflow-hidden z-[120] shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="max-h-60 overflow-y-auto custom-scrollbar">
+              {options.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    setIsOpen(false);
+                  }}
+                  className={`w-full px-6 py-3 text-left text-xs font-bold transition-all hover:bg-primary/10 flex items-center justify-between ${value === opt.value ? 'bg-primary/20 text-primary' : 'text-textMuted hover:text-white'}`}
+                >
+                  {opt.label}
+                  {value === opt.value && <CheckCircle2 className="w-3 h-3" />}
+                </button>
+              ))}
+              {options.length === 0 && (
+                <div className="px-6 py-4 text-center text-[10px] text-textMuted uppercase font-black italic">
+                  Nenhuma opção disponível
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+});
+
 
 const KeywordEditor = memo(({ value, onChange, label, placeholder, icon: Icon, color = "primary" }) => {
   const [inputValue, setInputValue] = useState("");
@@ -234,7 +287,7 @@ const ProfessionalModal = memo(({ show, onClose, onSave, editingItem, onDelete, 
 
 const AddMemberModal = memo(({ show, onClose, users, onConfirm }) => {
   const [selectedUid, setSelectedUid] = useState('');
-  
+
   useEffect(() => {
     if (!show) setSelectedUid('');
   }, [show]);
@@ -502,31 +555,28 @@ const UserModal = memo(({ show, onClose, onSave, editingItem, form, setForm, pro
               />
             </div>
           )}
-          <div className="space-y-2">
-            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Nível de Acesso</label>
-            <select
-              value={form.role}
-              onChange={(e) => setForm({ ...form, role: e.target.value })}
-              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
-            >
-              <option value="superadmin">Superadmin (Dono)</option>
-              <option value="manager">Admin (Gerente)</option>
-              <option value="professional">Profissional</option>
-            </select>
-          </div>
-          <div className="space-y-2">
-            <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Vincular Profissional</label>
-            <select
-              value={form.professional_id || ''}
-              onChange={(e) => setForm({ ...form, professional_id: e.target.value })}
-              className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 focus:outline-none focus:border-primary/50 text-white text-sm appearance-none"
-            >
-              <option value="">Nenhum</option>
-              {professionals.map(p => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          </div>
+          <CustomSelect
+            label="Nível de Acesso"
+            value={form.role}
+            onChange={(val) => setForm({ ...form, role: val })}
+            icon={Shield}
+            options={[
+              { value: 'superadmin', label: 'Superadmin (Dono)' },
+              { value: 'manager', label: 'Admin (Gerente)' },
+              { value: 'professional', label: 'Profissional' },
+            ]}
+          />
+          <CustomSelect
+            label="Vincular Profissional"
+            value={form.professional_id || ''}
+            onChange={(val) => setForm({ ...form, professional_id: val })}
+            icon={Users}
+            placeholder="Nenhum"
+            options={[
+              { value: '', label: 'Nenhum' },
+              ...professionals.map(p => ({ value: p.id, label: p.name }))
+            ]}
+          />
           <div className="space-y-2">
             <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Cargo / Função (Obrigatório)</label>
             <input
@@ -784,9 +834,9 @@ export default function Settings() {
 
         setLoading(false);
       })
-      .catch(e => { 
-        console.error("[SETTINGS] Fetch Error:", e); 
-        setLoading(false); 
+      .catch(e => {
+        console.error("[SETTINGS] Fetch Error:", e);
+        setLoading(false);
       });
   }, []);
 
@@ -1030,7 +1080,7 @@ export default function Settings() {
 
     try {
       const suggestedId = u.email ? u.email.split('@')[0] : u.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '_');
-      
+
       const newProf = {
         id: suggestedId,
         name: u.name,
@@ -1052,18 +1102,18 @@ export default function Settings() {
 
       if (res.ok) {
         const savedProf = await res.json();
-        
+
         await fetchWithAuth(`${API_URL}/api/users/${u.id}`, {
-           method: 'PUT',
-           headers: { 'Content-Type': 'application/json' },
-           body: JSON.stringify({
-              name: u.name,
-              email: u.email,
-              role: u.role === 'manager' ? 'professional' : u.role,
-              active: u.active,
-              professional_id: savedProf.id,
-              cargo: u.cargo || 'barbeiro'
-           })
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: u.name,
+            email: u.email,
+            role: u.role === 'manager' ? 'professional' : u.role,
+            active: u.active,
+            professional_id: savedProf.id,
+            cargo: u.cargo || 'barbeiro'
+          })
         });
 
         setShowAddMemberModal(false);
@@ -1234,7 +1284,7 @@ export default function Settings() {
         const data = await res.json();
         setSystemMessage({ type: 'error', text: data.error || 'Erro ao excluir item.' });
       }
-    } catch (e) { 
+    } catch (e) {
       console.error(e);
       setSystemMessage({ type: 'error', text: 'Erro de conexão com o servidor.' });
     }
@@ -1252,7 +1302,7 @@ export default function Settings() {
 
   const handleSaveUser = useCallback(async () => {
     if (!userForm) return;
-    
+
     if (!userForm.name) {
       setSystemMessage({ type: 'error', text: 'O campo Nome é obrigatório.' });
       return;
@@ -1522,18 +1572,18 @@ export default function Settings() {
               <div className="w-full md:w-48 space-y-3">
                 <label className="text-[10px] font-black text-textMuted uppercase tracking-widest px-1">Logo do Dashboard</label>
                 <div className="relative group aspect-square rounded-2xl overflow-hidden bg-white/5 border border-white/10 hover:border-primary/50 transition-all">
-                  <img 
-                    src={draftSettings.company.empresa.newLogoBase64 || (draftSettings.company.empresa.dash_logo_url ? `${API_URL.replace('/api', '')}${draftSettings.company.empresa.dash_logo_url}` : "/logo-full.png")} 
+                  <img
+                    src={draftSettings.company.empresa.newLogoBase64 || (draftSettings.company.empresa.dash_logo_url ? `${API_URL.replace('/api', '')}${draftSettings.company.empresa.dash_logo_url}` : "/logo-full.png")}
                     className="w-full h-full object-contain p-4"
                     alt="Logo"
                   />
                   <label className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center cursor-pointer transition-opacity text-white text-[10px] font-bold uppercase tracking-tighter gap-1">
                     <Upload size={20} />
                     Alterar Logo
-                    <input 
-                      type="file" 
-                      className="hidden" 
-                      accept="image/*" 
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept="image/*"
                       onChange={(e) => {
                         const file = e.target.files[0];
                         if (file) {
@@ -1543,7 +1593,7 @@ export default function Settings() {
                           };
                           reader.readAsDataURL(file);
                         }
-                      }} 
+                      }}
                     />
                   </label>
                 </div>
@@ -2012,10 +2062,10 @@ export default function Settings() {
                 <p className="text-textMuted text-sm mt-1">Gerencie sua equipe, serviços profissionais e produtos de revenda.</p>
               </div>
 
-                <button onClick={() => setGestaoSubTab('equipe')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'equipe' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Equipe</button>
-                <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Serviços</button>
-                <button onClick={() => setGestaoSubTab('produtos')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'produtos' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Produtos</button>
-                <button onClick={() => setGestaoSubTab('usuarios')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'usuarios' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Usuários</button>
+              <button onClick={() => setGestaoSubTab('equipe')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'equipe' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Equipe</button>
+              <button onClick={() => setGestaoSubTab('catalogo')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'catalogo' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Serviços</button>
+              <button onClick={() => setGestaoSubTab('produtos')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'produtos' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Produtos</button>
+              <button onClick={() => setGestaoSubTab('usuarios')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${gestaoSubTab === 'usuarios' ? 'bg-primary text-secondary' : 'text-textMuted hover:text-white'}`}>Usuários</button>
             </header>
 
             {isGestaoLoading ? (
@@ -2058,7 +2108,7 @@ export default function Settings() {
                         </div>
 
                         <div className="grid grid-cols-1 gap-2 mt-6">
-                           <button onClick={() => handleOpenProfModal(p)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
+                          <button onClick={() => handleOpenProfModal(p)} className="py-3 bg-white/5 hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
                         </div>
                       </div>
                     ))}
@@ -2142,14 +2192,14 @@ export default function Settings() {
                           <div className="absolute top-6 right-6 flex items-center gap-3">
                             <div className="flex flex-col items-end gap-1">
                               <span className="text-[7px] font-black uppercase tracking-tighter text-textMuted">No Bot</span>
-                              <button 
+                              <button
                                 onClick={() => handleToggleBotVisibility(p)}
                                 className={`w-8 h-4 rounded-full relative transition-all duration-300 shrink-0 ${p.show_in_bot ? 'bg-violet-500 shadow-[0_0_8px_rgba(139,92,246,0.4)]' : 'bg-white/10'}`}
                               >
                                 <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all duration-300 ${p.show_in_bot ? 'left-4.5' : 'left-0.5'}`} style={{ left: p.show_in_bot ? '18px' : '2px' }} />
                               </button>
                             </div>
-                            
+
                             <div className="flex gap-2 opacity-0 group-hover:opacity-100 translate-x-4 group-hover:translate-x-0 transition-all duration-300">
                               <button onClick={() => handleOpenProductModal(p)} className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-all border border-white/5"><Sliders className="w-4 h-4 text-primary" /></button>
                               <button onClick={() => handleDeleteItem('product', p.id)} className="p-2 bg-white/5 hover:bg-red-500/10 rounded-lg transition-all border border-white/5 group/del"><Trash2 className="w-4 h-4 text-textMuted group-hover/del:text-red-400" /></button>
@@ -2171,19 +2221,17 @@ export default function Settings() {
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {users.map(u => (
                         <div key={u.id} className="glass-panel p-6 rounded-[2.5rem] border border-white/5 hover:border-primary/20 transition-all group relative overflow-hidden">
-                          <div className={`absolute top-0 right-0 px-4 py-1 rounded-bl-2xl text-[8px] font-black uppercase tracking-widest ${
-                            u.role === 'admin' ? 'bg-amber-500/20 text-amber-500' : 
-                            u.role === 'superadmin' ? 'bg-primary/20 text-primary' : 
-                            'bg-sky-500/20 text-sky-500'
-                          }`}>
+                          <div className={`absolute top-0 right-0 px-4 py-1 rounded-bl-2xl text-[8px] font-black uppercase tracking-widest ${u.role === 'admin' ? 'bg-amber-500/20 text-amber-500' :
+                              u.role === 'superadmin' ? 'bg-primary/20 text-primary' :
+                                'bg-sky-500/20 text-sky-500'
+                            }`}>
                             {u.role}
                           </div>
 
                           <div className="flex justify-between items-start mb-6 pt-2">
                             <div className="flex items-center gap-4">
-                              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${
-                                u.role === 'superadmin' ? 'bg-primary/10 border-primary/20' : 'bg-white/5 border-white/10'
-                              }`}>
+                              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${u.role === 'superadmin' ? 'bg-primary/10 border-primary/20' : 'bg-white/5 border-white/10'
+                                }`}>
                                 {u.role === 'superadmin' ? <ShieldCheck className="w-7 h-7 text-primary" /> : <UserCheck className="w-7 h-7 text-textMuted" />}
                               </div>
                               <div>
@@ -2219,7 +2267,31 @@ export default function Settings() {
                                 </button>
                               );
                             })()}
-                            <button onClick={() => handleDeleteItem('user', u.id)} className="col-span-2 py-2 bg-red-500/5 hover:bg-red-500/20 text-red-500 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all">Remover Acesso</button>
+                            {(() => {
+                              const isSuperAdmin = u.role === 'superadmin';
+                              const superAdminCount = users.filter(user => user.role === 'superadmin').length;
+                              const isLastSuperAdmin = isSuperAdmin && superAdminCount <= 1;
+
+                              if (isLastSuperAdmin) {
+                                return (
+                                  <button
+                                    onClick={() => alert('Não é possível remover o último Superadmin. Para excluir este usuário, você deve primeiro criar outro Superadmin no sistema.')}
+                                    className="col-span-2 py-2 bg-white/5 text-white/20 cursor-not-allowed rounded-xl text-[9px] font-black uppercase tracking-widest transition-all"
+                                  >
+                                    Remover Acesso (Bloqueado)
+                                  </button>
+                                );
+                              }
+
+                              return (
+                                <button
+                                  onClick={() => handleDeleteItem('user', u.id)}
+                                  className="col-span-2 py-2 bg-red-500/5 hover:bg-red-500/20 text-red-500 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all"
+                                >
+                                  Remover Acesso
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
                       ))}
@@ -2237,8 +2309,8 @@ export default function Settings() {
                       <div>
                         <h5 className="text-white font-bold text-sm">Níveis de Permissão</h5>
                         <p className="text-xs text-textMuted mt-1 leading-relaxed">
-                          **Superadmin:** Controle total (Dono do estabelecimento). <br/>
-                          **Manager:** Gestão operacional, edição de serviços, produtos e equipe. <br/>
+                          **Superadmin:** Controle total (Dono do estabelecimento). <br />
+                          **Manager:** Gestão operacional, edição de serviços, produtos e equipe. <br />
                           **Professional:** Sem acesso ao painel (Barbeiros).
                         </p>
                       </div>
