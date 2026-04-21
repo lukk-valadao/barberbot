@@ -46,7 +46,6 @@ services:
     restart: always
     volumes:
       - ./bot/.wwebjs_auth:/app/.wwebjs_auth 
-      - ./.super:/app/.super:ro
       - /etc/machine-id:/etc/machine-id:ro
       - /etc/machine-id:/var/lib/dbus/machine-id:ro
       - ./bot/config:/app/config

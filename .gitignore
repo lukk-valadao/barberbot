@@ -27,9 +27,17 @@ pgdata/
 # .SuperAdmin
 **/.super/
 limpar_banco.sh
+.super
+.agent
+.claude
+.git
+.openclaude
+exportar_cliente.sh
 
 # Gerador de Licenças (Uso Interno e Chaves Privadas)
 keygen/
 
 # Documentação Interna (DevSecOps)
 docs/WhataBotz_Arquitetura.md
+
+bot/.wwebjs_auth_backup/

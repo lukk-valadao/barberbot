@@ -5,6 +5,8 @@ const ConfigLoader = require('./src/core/loader');
 const MessageHandler = require('./src/handlers/messageHandler');
 const db = require('./src/services/DatabaseService');
 const { verifyLicense } = require('./src/security/license');
+const fs = require("fs-extra");
+const path = require("path");
 
 // IRON SHELL: Verifica a validade e amarração do Hardware ANTES de seguir
 // verifyLicense();
@@ -67,6 +69,24 @@ client.on("disconnected", async () => {
   await carregarConfigs();
   console.log('📦 Inicializando MessageHandler...');
   messageHandler = new MessageHandler(loader, CONFIGS);
+
+  // === LIMPEZA DE LOCKS DO CHROMIUM ===
+  console.log('🧹 Limpando travas de sessões anteriores...');
+  const sessionPath = path.join(__dirname, ".wwebjs_auth", "session");
+  if (fs.existsSync(sessionPath)) {
+    const files = fs.readdirSync(sessionPath);
+    files.forEach(file => {
+      if (file.includes("Singleton")) {
+        try {
+          fs.removeSync(path.join(sessionPath, file));
+          console.log(`   [CLEANUP] Removido: ${file}`);
+        } catch (err) {
+          console.warn(`   [CLEANUP] Falha ao remover ${file}:`, err.message);
+        }
+      }
+    });
+  }
+
   console.log('🔌 Conectando ao WhatsApp (isso pode demorar)...');
   client.initialize().catch(err => {
     console.error('❌ Erro na inicialização do cliente:', err);

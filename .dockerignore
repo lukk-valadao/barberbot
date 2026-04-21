@@ -2,7 +2,8 @@ node_modules
 **/node_modules
 **/dist
 **/build
-.git
+.DS_Store
+.wwebjs_auth_backup
 .wwebjs_auth
 .wwebjs_cache
 bot/.wwebjs_auth
@@ -10,3 +11,4 @@ bot/.wwebjs_cache
 *.log
 .env
 pgdata
+**/.wwebjs_auth_backup

@@ -11,9 +11,11 @@ DEV_DIR="$BASE_DIR/.super"
 
 # Carregar variáveis do .env
 if [ -f "$BASE_DIR/.env" ]; then
+    # --- AUTO_GENERATED_VARS_START ---
     DB_USER=$(grep "^DB_USER=" "$BASE_DIR/.env" | cut -d '=' -f2)
     DB_NAME=$(grep "^DB_NAME=" "$BASE_DIR/.env" | cut -d '=' -f2)
     PROJECT_NAME=$(grep "^PROJECT_NAME=" "$BASE_DIR/.env" | cut -d '=' -f2)
+    # --- AUTO_GENERATED_VARS_END ---
 fi
 DB_USER=${DB_USER:-whatabotz}
 DB_NAME=${DB_NAME:-whatabotz_data}
@@ -66,6 +68,8 @@ EOF
     echo "11. 🔍 Git Status (Estado dos Arquivos)"
     echo "12. 📜 Git History (Log de Commits)"
     echo "13. 📝 Git Commit (Mensagem Personalizada)"
+    # --- AUTO_GENERATED_MENU_START ---
+    # --- AUTO_GENERATED_MENU_END ---
     echo "0. ❌ Sair"
     echo "=========================================================="
     echo -e "${RESET}"
@@ -86,15 +90,83 @@ handle_choice() {
         11) git_status ;;
         12) git_log ;;
         13) git_commit_custom ;;
+        # --- AUTO_GENERATED_CHOICE_START ---
+        # --- AUTO_GENERATED_CHOICE_END ---
         0) echo -e "${BLUE}👋 Saindo... Até logo!${RESET}"; exit 0 ;;
         *) echo -e "${RED}Opção inválida!${RESET}"; sleep 1 ;;
     esac
 }
 
 # --- FUNÇÕES DE STATUS ---
+
+# Verifica se uma porta está ocupada e por quem
+check_port_conflicts() {
+    local PORTS_TO_CHECK=()
+    local API_PORT
+    local FRONTEND_PORT
+
+    # Lê portas do .env (com fallback para os padrões)
+    API_PORT=$(grep "^HOST_PORT_API=" "$BASE_DIR/.env" 2>/dev/null | cut -d '=' -f2)
+    FRONTEND_PORT=$(grep "^HOST_PORT_FRONTEND=" "$BASE_DIR/.env" 2>/dev/null | cut -d '=' -f2)
+    API_PORT=${API_PORT:-3001}
+    FRONTEND_PORT=${FRONTEND_PORT:-3000}
+    PORTS_TO_CHECK=("$API_PORT" "$FRONTEND_PORT")
+
+    local CONFLICTS=()
+    for PORT in "${PORTS_TO_CHECK[@]}"; do
+        if ss -tlnp 2>/dev/null | grep -q ":${PORT} "; then
+            CONFLICTS+=("$PORT")
+        fi
+    done
+
+    if [ ${#CONFLICTS[@]} -gt 0 ]; then
+        echo -e "${RED}⚠️  CONFLITO DE PORTA DETECTADO!${RESET}"
+        echo -e "${YELLOW}As seguintes portas já estão em uso: ${CONFLICTS[*]}${RESET}"
+        echo ""
+
+        # Verifica se é docker-proxy (container zumbi)
+        local IS_DOCKER_PROXY=false
+        for PORT in "${CONFLICTS[@]}"; do
+            if ss -tlnp 2>/dev/null | grep ":${PORT} " | grep -q "docker"; then
+                IS_DOCKER_PROXY=true
+                break
+            fi
+        done
+
+        if $IS_DOCKER_PROXY; then
+            echo -e "${YELLOW}🔍 Causa provável: container Docker anterior não foi derrubado corretamente (docker-proxy ativo).${RESET}"
+        else
+            echo -e "${YELLOW}🔍 Outro processo está usando essas portas.${RESET}"
+        fi
+
+        echo ""
+        read -p "❓ Deseja executar 'docker compose down --remove-orphans' para limpar? (s/n): " answer
+        if [[ "$answer" =~ ^[Ss]$ ]]; then
+            echo -e "${YELLOW}🧹 Limpando containers e liberando portas...${RESET}"
+            docker compose down --remove-orphans
+            echo -e "${GREEN}✅ Portas liberadas. Prosseguindo com o start...${RESET}"
+            echo ""
+        else
+            echo -e "${RED}❌ Start cancelado. Libere as portas manualmente antes de tentar novamente.${RESET}"
+            pause
+            return 1
+        fi
+    fi
+    return 0
+}
+# --- AUTO_GENERATED_FUNCTIONS_START ---
+# --- AUTO_GENERATED_FUNCTIONS_END ---
+
 start_system() {
     echo -e "${GREEN}🚀 Iniciando core...${RESET}"
+    echo ""
+
+    # Verifica conflitos de porta antes de subir
+    check_port_conflicts || return
+
     docker compose up -d --build
+    # --- AUTO_GENERATED_START_HOOK_START ---
+    # --- AUTO_GENERATED_START_HOOK_END ---
     echo "✅ Online."
     pause
 }
@@ -124,9 +196,9 @@ backup_parcial() {
     mkdir -p "$BASE_DIR/backups"
     TIMESTAMP=$(date +%Y%m%d_%H%M%S)
     DUMP_FILE="$BASE_DIR/backups/db_backup_${PROJECT_NAME}_${TIMESTAMP}.sql"
-    
+
     docker exec db pg_dump -U "$DB_USER" "$DB_NAME" > "$DUMP_FILE" 2>/dev/null
-    
+
     if [ $? -eq 0 ]; then
         echo -e "${GREEN}✅ Dump do banco concluído em: $DUMP_FILE${RESET}"
     else
@@ -141,19 +213,19 @@ backup_completo() {
     TIMESTAMP=$(date +%Y%m%d_%H%M%S)
     TEMP_DIR="$BASE_DIR/backups/temp_$TIMESTAMP"
     mkdir -p "$TEMP_DIR"
-    
+
     # 1. Dump DB
     docker exec db pg_dump -U "$DB_USER" "$DB_NAME" > "$TEMP_DIR/db.sql" 2>/dev/null
-    
+
     # 2. Copiar arquivos vitais
     cp "$BASE_DIR/.env" "$TEMP_DIR/" 2>/dev/null
     cp -r "$BASE_DIR/bot/.wwebjs_auth" "$TEMP_DIR/" 2>/dev/null
     cp -r "$BASE_DIR/bot/assets" "$TEMP_DIR/" 2>/dev/null
-    
+
     # 3. Compactar
     ZIP_FILE="$BASE_DIR/backups/FULL_BACKUP_${PROJECT_NAME}_${TIMESTAMP}.zip"
     cd "$TEMP_DIR" && zip -r -q "$ZIP_FILE" .
-    
+
     rm -rf "$TEMP_DIR"
     echo -e "${GREEN}✅ Backup completo finalizado: $ZIP_FILE${RESET}"
     pause
@@ -174,7 +246,7 @@ git_checkpoint() {
             return
         fi
     fi
-    
+
     # Verifica se há algo para commitar
     if [ -z "$(git status --porcelain)" ]; then
         echo -e "${BLUE}ℹ️  Nada para commitar. A árvore de trabalho está limpa.${RESET}"
@@ -228,7 +300,7 @@ gerar_instalador() {
     mkdir -p "$BASE_DIR/exports"
     TIMESTAMP=$(date +%Y%m%d)
     ZIP_FILE="$BASE_DIR/exports/INSTALL_WHATA_${PROJECT_NAME}_${TIMESTAMP}.zip"
-    
+
     cd "$BASE_DIR"
     zip -r -q "$ZIP_FILE" . \
         -x "*/node_modules/*" \
@@ -241,7 +313,7 @@ gerar_instalador() {
         -x "bot/.wwebjs_auth/*" \
         -x ".env" \
         -x ".agent/*"
-    
+
     echo -e "${GREEN}✅ Instalador limpo gerado em: $ZIP_FILE${RESET}"
     echo -e "${YELLOW}⚠️  Lembre-se de fornecer um arquivo .env.example para o cliente.${RESET}"
     pause

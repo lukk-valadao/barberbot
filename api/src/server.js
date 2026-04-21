@@ -87,7 +87,7 @@ const pool = new Pool({
     host: process.env.DB_HOST || 'localhost',
     database: process.env.DB_NAME || 'whatabotz_data',
     password: process.env.DB_PASSWORD || 'WBotz#Secure!2026',
-    port: process.env.DB_PORT || 5433,
+    port: process.env.DB_PORT || 5432,
 });
 
 async function ensureLegacyTables() {
