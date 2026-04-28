@@ -78,15 +78,21 @@ EOF
 handle_choice() {
     case $1 in
         1) start_system ;;
+        start|up) start_system ;;
         2) stop_system ;;
+        stop|down) stop_system ;;
         3) restart_system ;;
+        restart) restart_system ;;
         4) check_status ;;
+        status) check_status ;;
         5) backup_parcial ;;
         6) backup_completo ;;
         7) git_checkpoint ;;
         8) gerar_instalador ;;
+        export) gerar_instalador ;;
         9) executar_agente ;;
         10) wipe_data ;;
+        wipe) wipe_data ;;
         11) git_status ;;
         12) git_log ;;
         13) git_commit_custom ;;
